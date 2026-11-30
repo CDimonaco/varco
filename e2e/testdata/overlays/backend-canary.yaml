@@ -1,0 +1,24 @@
+# The shop backend rolled out with a canary label, which policies/deny-canary.yaml isolates.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: backend}
+  template:
+    metadata:
+      labels: {app: backend, track: canary}
+    spec:
+      containers:
+        - name: agnhost
+          image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+          args: [porter]
+          env:
+            - {name: SERVE_TCP_PORT_8080, value: backend}
+            - {name: SERVE_TCP_PORT_9090, value: backend}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+            - {name: admin, containerPort: 9090, protocol: TCP}

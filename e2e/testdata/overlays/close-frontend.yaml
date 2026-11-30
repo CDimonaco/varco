@@ -1,0 +1,10 @@
+# Replaces shop/allow-frontend-8080 with a policy of the same name that allows nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-8080
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels: {app: backend}
+  policyTypes: [Ingress]

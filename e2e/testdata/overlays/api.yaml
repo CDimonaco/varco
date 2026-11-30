@@ -1,0 +1,22 @@
+# A workload that does not exist yet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      containers:
+        - name: agnhost
+          image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+          args: [porter]
+          env:
+            - {name: SERVE_TCP_PORT_8080, value: api}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}

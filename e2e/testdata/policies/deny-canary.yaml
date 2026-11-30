@@ -1,0 +1,10 @@
+# Canary backend pods accept nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-canary
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels: {track: canary}
+  policyTypes: [Ingress]

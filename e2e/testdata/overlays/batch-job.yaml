@@ -1,0 +1,17 @@
+# A source in a namespace the read-only identity cannot read.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: job
+  namespace: batch
+spec:
+  selector:
+    matchLabels: {app: job}
+  template:
+    metadata:
+      labels: {app: job}
+    spec:
+      containers:
+        - name: agnhost
+          image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+          args: [pause]
