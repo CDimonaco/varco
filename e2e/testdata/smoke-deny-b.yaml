@@ -1,0 +1,10 @@
+# Pod b of the smoke test accepts no ingress at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-b
+  namespace: smoke
+spec:
+  podSelector:
+    matchLabels: {app: b}
+  policyTypes: [Ingress]

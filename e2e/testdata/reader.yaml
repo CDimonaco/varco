@@ -1,0 +1,13 @@
+# The identity varco runs with in the e2e suite. It starts with no permission at all: the suite
+# grants it get and list on the objects varco reads, one namespace at a time, for the
+# namespaces a test asks about (Suite.allowReader).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: varco-e2e-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: varco-reader
+  namespace: varco-e2e-system

@@ -1,0 +1,33 @@
+# kind cluster for the e2e suite. The API server writes an audit log of the requests of varco's
+# read-only identity, so the suite can check it only reads. From kind's guide:
+# https://kind.sigs.k8s.io/docs/user/auditing/
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    # No image: kind v0.33.0 (pinned in .tool-versions) uses kindest/node:v1.37.0 by digest, the
+    # node image the suite was written for. Naming the image here makes kind 0.33 generate a
+    # kubeadm config that Kubernetes 1.37 rejects (v1beta3).
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            audit-log-path: /var/log/kubernetes/kube-apiserver-audit.log
+            audit-policy-file: /etc/kubernetes/policies/audit-policy.yaml
+          extraVolumes:
+            - name: audit-policies
+              hostPath: /etc/kubernetes/policies
+              mountPath: /etc/kubernetes/policies
+              readOnly: true
+              pathType: DirectoryOrCreate
+            - name: audit-logs
+              hostPath: /var/log/kubernetes
+              mountPath: /var/log/kubernetes
+              readOnly: false
+              pathType: DirectoryOrCreate
+    extraMounts:
+      # Relative to the working directory of go test, which is e2e/.
+      - hostPath: testdata/audit-policy.yaml
+        containerPath: /etc/kubernetes/policies/audit-policy.yaml
+        readOnly: true

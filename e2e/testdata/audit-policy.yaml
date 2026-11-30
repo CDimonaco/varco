@@ -1,0 +1,10 @@
+# Every request of varco's read-only identity is logged, so the suite can check what it read as
+# well as that it wrote nothing. Everything else is left out to keep the
+# log small. Rules are matched in order.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  - level: Metadata
+    users: ["system:serviceaccount:varco-e2e-system:varco-reader"]
+  - level: None

@@ -1,0 +1,308 @@
+//go:build e2e
+
+// Package e2e_test checks varco against a real cluster: a kind cluster whose NetworkPolicies are
+// enforced by kube-network-policies, the upstream reference implementation, so every verdict
+// can be compared with real traffic.
+//
+// Run it with `make e2e`. The suite creates the cluster and deletes it at the end; with
+// VARCO_E2E_KEEP=1 the cluster is kept, and reused by the next run, for debugging.
+package e2e_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/suite"
+	"sigs.k8s.io/e2e-framework/support/kind"
+)
+
+const (
+	clusterName = "varco-e2e"
+	// readerUser is how the API server names the service account varco runs as.
+	readerUser = "system:serviceaccount:varco-e2e-system:varco-reader"
+	auditLog   = "/var/log/kubernetes/kube-apiserver-audit.log"
+)
+
+// Suite owns the kind cluster for every e2e test.
+type Suite struct {
+	suite.Suite
+
+	cluster *kind.Cluster
+	// admin is the kubeconfig kind writes, used to set up workloads and policies.
+	admin string
+	// reader is a kubeconfig that holds only the read-only service account's token.
+	reader string
+	// varco is the kubectl-varco binary built from this checkout.
+	varco string
+}
+
+func TestE2E(t *testing.T) {
+	t.Parallel()
+	suite.Run(t, new(Suite))
+}
+
+func (s *Suite) SetupSuite() {
+	ctx := s.T().Context()
+	dir := s.T().TempDir()
+
+	// Without kind in PATH, e2e-framework would install an older kind on its own; the suite must
+	// run the version pinned in .tool-versions.
+	_, err := exec.LookPath("kind")
+	s.Require().NoError(err, "kind is not in PATH; install the version in .tool-versions")
+
+	// The kind provider of e2e-framework is used on its own, without the framework's TestMain
+	// runner, so the suite stays a testify suite. An existing cluster with the same name is reused.
+	s.cluster = kind.NewCluster(clusterName)
+	// Registered before anything can fail: testify skips TearDownSuite when SetupSuite fails, and
+	// a failed setup must not leave the cluster behind.
+	s.T().Cleanup(s.deleteCluster)
+	s.admin, err = s.cluster.CreateWithConfig(ctx, "testdata/kind-config.yaml")
+	s.Require().NoError(err, "create kind cluster")
+
+	s.varco = filepath.Join(dir, "kubectl-varco")
+	s.run("go", "build", "-o", s.varco, "../cmd/kubectl-varco")
+
+	s.kubectl("apply", "-f", "testdata/reader.yaml")
+	s.reader = filepath.Join(dir, "reader.kubeconfig")
+	s.writeReaderKubeconfig()
+}
+
+// deleteCluster deletes the kind cluster at the end of the run, unless VARCO_E2E_KEEP=1.
+func (s *Suite) deleteCluster() {
+	if os.Getenv("VARCO_E2E_KEEP") == "1" {
+		s.T().Logf("keeping kind cluster %s; delete it with: kind delete cluster --name %s", clusterName, clusterName)
+
+		return
+	}
+	if err := s.cluster.Destroy(context.WithoutCancel(s.T().Context())); err != nil {
+		s.T().Errorf("delete kind cluster %s: %v", clusterName, err)
+	}
+}
+
+// writeReaderKubeconfig writes a kubeconfig from scratch with the cluster's address and CA and
+// the reader's token only, so nothing in it can reach the cluster as anyone else. The token goes
+// into the file, never into a command line or a test message.
+func (s *Suite) writeReaderKubeconfig() {
+	server := s.kubectl("config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
+	ca := s.kubectl("config", "view", "--raw", "--minify",
+		"-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
+	token, err := exec.CommandContext(s.T().Context(), "kubectl", "--kubeconfig", s.admin,
+		"create", "token", "varco-reader", "-n", "varco-e2e-system", "--duration", "2h").Output()
+	s.Require().NoError(err, "create the reader token")
+
+	config := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: %[1]s
+  cluster: {server: %q, certificate-authority-data: %q}
+users:
+- name: varco-reader
+  user: {token: %q}
+contexts:
+- name: varco-reader
+  context: {cluster: %[1]s, user: varco-reader}
+current-context: varco-reader
+`, clusterName, server, ca, strings.TrimSpace(string(token)))
+	s.Require().NoError(os.WriteFile(s.reader, []byte(config), 0o600))
+}
+
+// allowReader grants the reader exactly what varco reads in namespace: get and list on its
+// pods, Services, NetworkPolicies and workloads, and get on that one Namespace object.
+func (s *Suite) allowReader(namespace string) {
+	resources := "--resource=pods,services,networkpolicies.networking.k8s.io,deployments.apps," +
+		"statefulsets.apps,daemonsets.apps,replicasets.apps,jobs.batch"
+	sa := "--serviceaccount=varco-e2e-system:varco-reader"
+	s.applyGenerated("create", "role", "varco-reader", "-n", namespace, "--verb=get,list", resources)
+	s.applyGenerated("create", "rolebinding", "varco-reader", "-n", namespace, "--role=varco-reader", sa)
+	s.applyGenerated("create", "clusterrole", "varco-reader-"+namespace, "--verb=get",
+		"--resource=namespaces", "--resource-name="+namespace)
+	s.applyGenerated("create", "clusterrolebinding", "varco-reader-"+namespace,
+		"--clusterrole=varco-reader-"+namespace, sa)
+}
+
+// applyGenerated runs a kubectl create command as a dry run and applies its output, so the
+// object is created or left as it is when the cluster is reused.
+func (s *Suite) applyGenerated(args ...string) {
+	s.applyYAML(s.kubectl(append(args, "--dry-run=client", "-o", "yaml")...))
+}
+
+// applyYAML applies a manifest given as text, as the cluster admin.
+func (s *Suite) applyYAML(manifest string) {
+	cmd := exec.CommandContext(s.T().Context(), "kubectl", "--kubeconfig", s.admin, "apply", "-f", "-")
+	cmd.Stdin = strings.NewReader(manifest)
+	out, err := cmd.CombinedOutput()
+	s.Require().NoError(err, "kubectl apply:\n%s", out)
+}
+
+// applyIn creates namespace if needed, waits for its default service account, which pods need
+// and the controller adds a moment after the namespace, and applies the manifest.
+func (s *Suite) applyIn(namespace, manifest string) {
+	s.applyGenerated("create", "namespace", namespace)
+	s.kubectl("wait", "--for=create", "serviceaccount/default", "-n", namespace, "--timeout=60s")
+	s.kubectl("apply", "-f", manifest)
+}
+
+// run executes a command and fails the test when it fails.
+func (s *Suite) run(name string, args ...string) string {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(s.T().Context(), name, args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	s.Require().NoError(cmd.Run(), "%s %s:\n%s", name, strings.Join(args, " "), stderr.String())
+
+	return stdout.String()
+}
+
+// kubectl runs kubectl as the cluster admin.
+func (s *Suite) kubectl(args ...string) string {
+	return s.run("kubectl", append([]string{"--kubeconfig", s.admin}, args...)...)
+}
+
+// varcoRun runs kubectl-varco as the reader and returns its exit code and stdout.
+func (s *Suite) varcoRun(args ...string) (int, string) {
+	cmd := exec.CommandContext(s.T().Context(), s.varco, args...)
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+s.reader)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, stdout.String()
+	case errors.As(err, &exit):
+		return exit.ExitCode(), stdout.String()
+	default:
+		s.Require().NoError(err, "run kubectl-varco: %s", stderr.String())
+
+		return -1, ""
+	}
+}
+
+// readerRequest is one audited request of the reader.
+type readerRequest struct {
+	Verb      string
+	Resource  string
+	Namespace string
+	Name      string
+}
+
+// auditLines reads the audit log of the control plane, one JSON event per line.
+func (s *Suite) auditLines() []string {
+	out := s.run("docker", "exec", clusterName+"-control-plane", "cat", auditLog)
+	var lines []string
+	scanner := bufio.NewScanner(strings.NewReader(out))
+	scanner.Buffer(make([]byte, 0, 1<<20), 1<<24)
+	for scanner.Scan() {
+		lines = append(lines, scanner.Text())
+	}
+	s.Require().NoError(scanner.Err())
+
+	return lines
+}
+
+// readerRequestsSince returns the reader's requests logged after the first mark lines of the
+// audit log, so requests of earlier tests or of a reused cluster are left out.
+func (s *Suite) readerRequestsSince(mark int) []readerRequest {
+	var requests []readerRequest
+	for _, line := range s.auditLines()[mark:] {
+		var event struct {
+			Verb string `json:"verb"`
+			User struct {
+				Username string `json:"username"`
+			} `json:"user"`
+			ObjectRef struct {
+				Resource  string `json:"resource"`
+				Namespace string `json:"namespace"`
+				Name      string `json:"name"`
+			} `json:"objectRef"`
+		}
+		s.Require().NoError(json.Unmarshal([]byte(line), &event))
+		if event.User.Username == readerUser {
+			requests = append(requests, readerRequest{
+				Verb: event.Verb, Resource: event.ObjectRef.Resource,
+				Namespace: event.ObjectRef.Namespace, Name: event.ObjectRef.Name,
+			})
+		}
+	}
+
+	return requests
+}
+
+// assertOnlyReads checks what varco asked the API server for, between mark and now: something
+// (so the check cannot pass on an empty log), only get and list, and only in namespaces (or the
+// Namespace objects of namespaces). This is the read-only promise checked on the real API server.
+func (s *Suite) assertOnlyReads(mark int, namespaces ...string) {
+	requests := s.readerRequestsSince(mark)
+	s.NotEmpty(requests, "no request of the reader was audited: varco ran as someone else, or the audit log is off")
+	for _, r := range requests {
+		s.Contains([]string{"get", "list"}, r.Verb, "reader request %+v", r)
+		if r.Resource == "namespaces" {
+			s.Contains(namespaces, r.Name, "reader read a Namespace outside the query: %+v", r)
+		} else {
+			s.Contains(namespaces, r.Namespace, "reader read outside the query namespaces: %+v", r)
+		}
+	}
+}
+
+// TestReaderHasNoOtherPermission checks the identity itself, as the admin impersonating the
+// reader: `auth can-i` run as the reader is a request of its own and would show in its audit
+// trail.
+func (s *Suite) TestReaderHasNoOtherPermission() {
+	for _, args := range [][]string{
+		{"create", "networkpolicies", "-A"}, {"delete", "pods", "-A"}, {"patch", "deployments", "-A"},
+		{"create", "pods/exec", "-A"}, {"get", "secrets", "-A"}, {"impersonate", "users"},
+		{"list", "pods", "-n", "kube-system"},
+	} {
+		cmd := exec.CommandContext(s.T().Context(), "kubectl", slices.Concat(
+			[]string{"--kubeconfig", s.admin, "--as", readerUser, "auth", "can-i"}, args)...)
+		out, _ := cmd.Output()
+		s.Equal("no", strings.TrimSpace(string(out)), strings.Join(args, " "))
+	}
+}
+
+// TestSmoke asks two questions end to end: two pods are reachable without policies and not
+// reachable once b denies all ingress, which shows varco read the policy from the cluster. Each
+// time the reader only read the smoke namespace. Comparing verdicts with real traffic is the job
+// of TestReachability.
+func (s *Suite) TestSmoke() {
+	s.applyIn("smoke", "testdata/smoke.yaml")
+	s.allowReader("smoke")
+	s.kubectl("wait", "--for=condition=Ready", "pod", "--all", "-n", "smoke", "--timeout=180s")
+
+	s.Run("no policy", func() {
+		mark := len(s.auditLines())
+		s.Equal("Reachable", s.ask(0, "can-reach", "pod/a", "pod/b", "-n", "smoke", "--port", "80"))
+		s.assertOnlyReads(mark, "smoke")
+	})
+	s.Run("b denies all ingress", func() {
+		s.kubectl("apply", "-f", "testdata/smoke-deny-b.yaml")
+		s.T().Cleanup(func() { s.kubectl("delete", "-f", "testdata/smoke-deny-b.yaml") })
+		mark := len(s.auditLines())
+		s.Equal("NotReachable", s.ask(1, "can-reach", "pod/a", "pod/b", "-n", "smoke", "--port", "80"))
+		s.assertOnlyReads(mark, "smoke")
+	})
+}
+
+// ask runs a varco query with -o json, checks its exit code and returns the verdict result.
+func (s *Suite) ask(wantCode int, args ...string) string {
+	code, stdout := s.varcoRun(append(args, "-o", "json")...)
+	s.Require().Equal(wantCode, code, stdout)
+	var doc struct {
+		Verdict struct {
+			Result string `json:"result"`
+		} `json:"verdict"`
+	}
+	s.Require().NoError(json.Unmarshal([]byte(stdout), &doc))
+
+	return doc.Verdict.Result
+}
