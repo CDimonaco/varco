@@ -1,0 +1,17 @@
+# The backend accepts the frontend on 8080/TCP and 9090/TCP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-allow-8080-9090
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels: {app: backend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: frontend}
+      ports:
+        - {port: 8080, protocol: TCP}
+        - {port: 9090, protocol: TCP}
