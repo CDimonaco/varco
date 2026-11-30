@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Each job installs only the tools it uses, at the versions in .tool-versions, through official
+# actions pinned by commit.
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .tool-versions
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version-file: .tool-versions
+          install-only: true
+      - run: make fmt-check lint tidy-check test deps-check
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .tool-versions
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.10
+          enable-cache: false
+      - run: make vuln
+      # A read-only token turns on zizmor's online audits (impostor commits, tag mismatches,
+      # known-vulnerable actions).
+      - run: make zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .tool-versions
+      # kind through go install, checked against the Go checksum database; kubectl from dl.k8s.io,
+      # checked against its published sha256. Both at the versions in .tool-versions.
+      - name: Install kind and kubectl
+        run: |
+          kind_version=$(awk '$1 == "kind" {print $2}' .tool-versions)
+          kubectl_version=$(awk '$1 == "kubectl" {print $2}' .tool-versions)
+          go install "sigs.k8s.io/kind@v${kind_version}"
+          base="https://dl.k8s.io/release/v${kubectl_version}/bin/linux/amd64"
+          curl -fsSLo kubectl "${base}/kubectl"
+          echo "$(curl -fsSL "${base}/kubectl.sha256")  kubectl" | sha256sum --check
+          sudo install -m 0755 kubectl /usr/local/bin/kubectl
+      - run: make e2e
+
