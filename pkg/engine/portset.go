@@ -23,8 +23,8 @@ type PortRange struct {
 
 // PortSet is a set of ports per protocol. The zero value is the empty set.
 //
-// A PortSet never changes after it is built: [PortSet.Union] and [PortSet.Intersect] return new
-// sets and leave their operands alone.
+// A PortSet never changes after it is built: [PortSet.Union], [PortSet.Intersect] and
+// [PortSet.Subtract] return new sets and leave their operands alone.
 type PortSet struct {
 	// ranges holds, per protocol, sorted ranges that neither overlap nor touch. A protocol with
 	// no ports has no key, so the set is empty exactly when the map is.
@@ -112,6 +112,38 @@ func (s PortSet) Intersect(o PortSet) PortSet {
 			}
 		}
 		out.ranges[p] = both
+	}
+
+	return out.compact()
+}
+
+// Subtract returns the ports in s and not in o.
+func (s PortSet) Subtract(o PortSet) PortSet {
+	if s.IsEmpty() || o.IsEmpty() {
+		return s
+	}
+
+	return s.Intersect(o.complement())
+}
+
+// complement returns every port of every protocol that is not in s.
+func (s PortSet) complement() PortSet {
+	out := PortSet{ranges: make(map[corev1.Protocol][]PortRange)}
+	for _, p := range protocols() {
+		// The ranges are sorted and never touch, so the gaps between them, plus the space before
+		// the first and after the last, are exactly the ports missing from s.
+		next := minPort
+		var gaps []PortRange
+		for _, r := range s.ranges[p] {
+			if r.From > next {
+				gaps = append(gaps, PortRange{From: next, To: r.From - 1})
+			}
+			next = r.To + 1
+		}
+		if next <= maxPort {
+			gaps = append(gaps, PortRange{From: next, To: maxPort})
+		}
+		out.ranges[p] = gaps
 	}
 
 	return out.compact()
