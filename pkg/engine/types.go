@@ -6,6 +6,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 )
 
 // Snapshot is the cluster state a verdict is computed from: the objects of the source and
@@ -32,6 +33,9 @@ type Snapshot struct {
 	// Unsupported lists policies that carry a field this release does not evaluate. They still
 	// count for isolation, but the sides they select are [SideUnknown].
 	Unsupported []UnsupportedPolicy
+	// ClusterPolicies holds every ClusterNetworkPolicy of the cluster. Objects read as
+	// policy.networking.k8s.io/v1alpha2 have the same schema and are decoded into these types.
+	ClusterPolicies []npav1beta1.ClusterNetworkPolicy
 
 	// selectors caches compiled label selectors during one Evaluate call.
 	selectors *selectorCache
