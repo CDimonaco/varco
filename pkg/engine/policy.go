@@ -653,9 +653,13 @@ func policyField(p networkingv1.NetworkPolicy, field string) Missing {
 	return Missing{Namespace: p.Namespace, Kind: kindNetworkPolicy, Name: p.Name, Field: field}
 }
 
-// refField is policyField for a "namespace/name" policy reference.
+// refField is policyField for a policy reference: "namespace/name" for a NetworkPolicy, the
+// name alone for a cluster-scoped ClusterNetworkPolicy.
 func refField(ref, field string) Missing {
-	ns, name, _ := strings.Cut(ref, "/")
+	ns, name, namespaced := strings.Cut(ref, "/")
+	if !namespaced {
+		return Missing{Kind: kindClusterNetworkPolicy, Name: ref, Field: field}
+	}
 
 	return Missing{Namespace: ns, Kind: kindNetworkPolicy, Name: name, Field: field}
 }
