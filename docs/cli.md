@@ -1,0 +1,100 @@
+# `kubectl varco can-reach` reference
+
+## Synopsis
+
+```text
+kubectl varco can-reach <source> <destination> [flags]
+```
+
+`<source>`: `pod/NAME`, `deployment/NAME`, `statefulset/NAME`, `daemonset/NAME`,
+`replicaset/NAME`, `job/NAME` (short names `po`, `deploy`, `sts`, `ds`, `rs` accepted), or
+`ip/ADDRESS[/PREFIX]`.
+
+`<destination>`: same as source, plus `service/NAME` (`svc`).
+
+## Flags
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `-n, --namespace` | context namespace, else `default` | source namespace |
+| `--to-namespace` | value of `-n` | destination namespace |
+| `--port` | none | `PORT[/PROTOCOL]`, protocol `TCP`, `UDP` or `SCTP`, default `TCP`; without it the answer is the set of reachable ports; required when the destination is a Service |
+| `-f, --filename` | none | manifest file or directory, repeatable |
+| `--without-policy` | none | `NAMESPACE/NAME`, repeatable |
+| `-o, --output` | `text` | `text` or `json` |
+| `-h, --help` | | usage, shown as `kubectl varco` when run as a plugin |
+
+Passed unchanged to every kubectl call (the connection and identity subset of `kubectl
+options`): `--kubeconfig`, `--context`, `--cluster`, `--user`, `-s/--server`, `--token`,
+`--username`, `--password`, `--as`, `--as-group`, `--as-uid`, `--as-user-extra`,
+`--certificate-authority`, `--client-certificate`, `--client-key`, `--insecure-skip-tls-verify`,
+`--tls-server-name`, `--proxy-url`, `--request-timeout`, `--disable-compression`, `--cache-dir`,
+`--kuberc`. Logging and profiling flags of kubectl are not passed. `-A/--all-namespaces` is not
+offered: a question about two endpoints has no meaning across all namespaces.
+
+Directories given to `-f` are read non-recursively, files ending in `.yaml`, `.yml` or `.json`,
+like `kubectl apply -f`.
+
+## Streams and exit codes
+
+stdout carries the answer (text or JSON). stderr carries diagnostics and errors. With `-o json`
+an exit 2 also prints an error document on stdout (see `verdict.schema.json`, `error`), so a
+caller always gets one JSON document. Output is byte-identical for the same inputs, and never
+contains prompts, paging or color.
+
+| Exit | Meaning |
+|------|---------|
+| 0 | reachable |
+| 1 | not reachable, or partially reachable |
+| 2 | usage, input or cluster access error (not a forbidden read) |
+| 3 | undetermined |
+
+With an overlay, the exit code follows the after verdict.
+
+## Text output
+
+The layout below is the contract for sections and their order. Wording inside a section can
+change without a format version, so scripts must use `-o json`.
+
+```text
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: NOT REACHABLE
+frontend cannot reach backend on 80/TCP: ingress blocked by shop/default-deny
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/default-deny allows 8080/TCP from shop/frontend-1,frontend-2 [app=frontend]
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+```
+
+The sections, in order:
+
+- `Context:` the kubeconfig context and the cluster, overridden by `--cluster` or `--server`.
+- `Query:` source, destination and port, plus the pod port when a Service translates it.
+- `Result:` the result in capitals, then the summary sentence on the next line.
+- One numbered block per pair of pod groups, also when there is only one: the two groups, the
+  pair result, then one line per side (`egress:`, `ingress:`) with its state, the policies that
+  select it, the rule that allows it, and what could not be evaluated. A blocked side names the
+  port and the other group. A pod talking to itself says so on the pair result line.
+- `Excluded:` one line per excluded pod with its reason, or `none`.
+- `Warning:` one line per warning.
+- `Note:` the enforcement note.
+
+Without `--port`, the `Query:` line says `on any port`, and the result line of a reachable pair
+is replaced by the allowed set:
+
+```text
+Reachable on: 8080/TCP, 9090/TCP, 30000-30010/TCP
+Blocked: every other port and protocol
+```
+
+The `Blocked:` line is left out when every port is reachable. A pair that is not reachable or
+undetermined keeps its result line, and an allowed side ends with the ports it allows.
+
+With an overlay, two sections `Before` and `After`, and a `Changed` line per group pair whose
+result or ports differ, or `Changed: none`.

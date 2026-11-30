@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "varco can-reach output, format version 1",
+  "type": "object",
+  "required": ["formatVersion"],
+  "properties": {
+    "formatVersion": { "const": 1 },
+    "context": {
+      "type": "object",
+      "required": ["name", "cluster"],
+      "properties": {
+        "name": { "type": "string" },
+        "cluster": { "type": "string" }
+      }
+    },
+    "query": {
+      "type": "object",
+      "required": ["source", "destination"],
+      "properties": {
+        "source": { "$ref": "#/$defs/target" },
+        "destination": { "$ref": "#/$defs/target" },
+        "port": { "$ref": "#/$defs/port" },
+        "podPort": { "$ref": "#/$defs/port", "description": "Service port translated to the pod port" }
+      }
+    },
+    "verdict": { "$ref": "#/$defs/verdict", "description": "Present without overlay" },
+    "before": { "$ref": "#/$defs/verdict", "description": "Present with overlay" },
+    "after": { "$ref": "#/$defs/verdict", "description": "Present with overlay" },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "destination"],
+        "properties": {
+          "source": { "type": "string", "description": "group id" },
+          "destination": { "type": "string", "description": "group id" }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "description": "Present instead of a verdict when the command exits with 2",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "enum": ["UsageError", "TargetNotFound", "UnsupportedKind", "InvalidManifest", "PolicyNotFound", "KubectlFailed"] },
+        "message": { "type": "string" },
+        "target": { "type": "string" }
+      }
+    }
+  },
+  "oneOf": [
+    { "required": ["context", "query", "verdict"] },
+    { "required": ["context", "query", "before", "after", "changed"] },
+    { "required": ["error"] }
+  ],
+  "$defs": {
+    "target": {
+      "type": "object",
+      "oneOf": [
+        { "required": ["kind", "namespace", "name"] },
+        { "required": ["ip"] }
+      ],
+      "properties": {
+        "kind": { "enum": ["Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "Service"] },
+        "namespace": { "type": "string" },
+        "name": { "type": "string" },
+        "ip": { "type": "string", "description": "IP or CIDR" }
+      }
+    },
+    "port": {
+      "type": "object",
+      "required": ["number", "protocol"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "protocol": { "enum": ["TCP", "UDP", "SCTP"] }
+      }
+    },
+    "portSet": {
+      "type": "object",
+      "description": "Allowed ranges per protocol; a protocol missing from the object allows nothing",
+      "properties": {
+        "TCP": { "$ref": "#/$defs/ranges" },
+        "UDP": { "$ref": "#/$defs/ranges" },
+        "SCTP": { "$ref": "#/$defs/ranges" }
+      }
+    },
+    "ranges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to"],
+        "properties": {
+          "from": { "type": "integer" },
+          "to": { "type": "integer" }
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["id", "namespace", "labels", "origin", "pods"],
+      "properties": {
+        "id": { "type": "string" },
+        "namespace": { "type": "string" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+        "origin": { "enum": ["Running", "NotDeployed", "AfterRollout", "External"] },
+        "cidr": { "type": "string", "description": "Present when origin is External" },
+        "pods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "type": "string" }, "ips": { "type": "array", "items": { "type": "string" }, "description": "Both families on a dual-stack pod, empty for template pods" } }
+          }
+        }
+      }
+    },
+    "ruleRef": {
+      "type": "object",
+      "required": ["layer", "policy", "direction", "rule"],
+      "properties": {
+        "layer": { "enum": ["NetworkPolicy"] },
+        "policy": { "type": "string", "description": "namespace/name" },
+        "direction": { "enum": ["Ingress", "Egress"] },
+        "rule": { "type": "integer" },
+        "peer": { "type": "integer" },
+        "port": { "type": "integer" }
+      }
+    },
+    "side": {
+      "type": "object",
+      "required": ["direction", "state"],
+      "properties": {
+        "direction": { "enum": ["Ingress", "Egress"] },
+        "state": { "enum": ["NotIsolated", "Allowed", "Blocked", "Unknown", "OutsideCluster"] },
+        "selecting": { "type": "array", "items": { "type": "string" } },
+        "allowing": { "type": "array", "items": { "$ref": "#/$defs/ruleRef" } },
+        "ports": { "$ref": "#/$defs/portSet" },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["namespace", "kind"],
+            "properties": {
+              "namespace": { "type": "string" },
+              "kind": { "type": "string" },
+              "name": { "type": "string" },
+              "field": { "type": "string", "description": "Unknown field path, for an unsupported NetworkPolicy" }
+            }
+          }
+        },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["result", "summary", "groups", "pairs", "excluded", "warnings"],
+      "properties": {
+        "result": { "enum": ["Reachable", "NotReachable", "Partial", "Undetermined"] },
+        "summary": { "type": "string", "description": "One plain-English sentence" },
+        "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "destination", "result", "egress", "ingress"],
+            "properties": {
+              "source": { "type": "string", "description": "group id" },
+              "destination": { "type": "string", "description": "group id" },
+              "result": { "enum": ["Reachable", "NotReachable", "Undetermined"] },
+              "selfTraffic": { "type": "boolean" },
+              "egress": { "$ref": "#/$defs/side" },
+              "ingress": { "$ref": "#/$defs/side" },
+              "ports": { "$ref": "#/$defs/portSet" }
+            }
+          }
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pod", "reason"],
+            "properties": {
+              "pod": { "type": "string" },
+              "reason": { "enum": ["HostNetwork", "NoIP", "Terminated"] }
+            }
+          }
+        },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
