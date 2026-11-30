@@ -31,7 +31,7 @@ func Evaluate(snap Snapshot, q Query) (Verdict, error) {
 		return Verdict{}, err
 	}
 	verdict := Verdict{Context: snap.Context, Query: q}
-	blocks := ipBlockRanges(snap.Policies)
+	blocks := ipBlockRanges(snap)
 	snap.selectors = compileSelectors(snap)
 
 	// Without a query port the resolved per-group ports are unused: only a Service translates

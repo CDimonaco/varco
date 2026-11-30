@@ -5,6 +5,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 )
 
 // selectorMatches reports whether sel selects an object carrying lbls, using the API server's own
@@ -92,8 +93,39 @@ func compileSelectors(snap Snapshot) *selectorCache {
 	for i := range snap.Workloads {
 		add(snap.Workloads[i].Selector)
 	}
+	for i := range snap.ClusterPolicies {
+		for _, sel := range clusterSelectors(&snap.ClusterPolicies[i].Spec) {
+			add(sel)
+		}
+	}
 
 	return c
+}
+
+// clusterSelectors returns the label selectors of a ClusterNetworkPolicy spec, nil ones included,
+// as pointers into the spec.
+func clusterSelectors(spec *npav1beta1.ClusterNetworkPolicySpec) []*metav1.LabelSelector {
+	sels := []*metav1.LabelSelector{spec.Subject.Namespaces}
+	addPods := func(np *npav1beta1.NamespacedPod) {
+		if np != nil {
+			sels = append(sels, &np.NamespaceSelector, &np.PodSelector)
+		}
+	}
+	addPods(spec.Subject.Pods)
+	for _, r := range spec.Ingress {
+		for _, peer := range r.From {
+			sels = append(sels, peer.Namespaces)
+			addPods(peer.Pods)
+		}
+	}
+	for _, r := range spec.Egress {
+		for _, peer := range r.To {
+			sels = append(sels, peer.Namespaces)
+			addPods(peer.Pods)
+		}
+	}
+
+	return sels
 }
 
 // selectorMatches is selectorMatches with the snapshot's compiled selectors. A selector the cache

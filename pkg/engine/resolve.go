@@ -12,6 +12,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 )
 
 // resolution is a target turned into the pod groups the evaluation runs on.
@@ -428,9 +429,10 @@ func labelString(labels map[string]string) string {
 	return strings.Join(parts, ",")
 }
 
-// ipBlockRanges collects the CIDRs and except ranges of every ipBlock in policies, the ranges
-// that can tell two pods with the same labels apart.
-func ipBlockRanges(policies []networkingv1.NetworkPolicy) []netip.Prefix {
+// ipBlockRanges collects the CIDRs and except ranges of every ipBlock in the snapshot's
+// NetworkPolicies and every networks CIDR of its ClusterNetworkPolicies: the ranges that can tell
+// two pods with the same labels apart.
+func ipBlockRanges(snap Snapshot) []netip.Prefix {
 	var ranges []netip.Prefix
 	add := func(peers []networkingv1.NetworkPolicyPeer) {
 		for _, peer := range peers {
@@ -443,12 +445,30 @@ func ipBlockRanges(policies []networkingv1.NetworkPolicy) []netip.Prefix {
 			}
 		}
 	}
-	for _, p := range policies {
+	for _, p := range snap.Policies {
 		for _, r := range p.Spec.Ingress {
 			add(r.From)
 		}
 		for _, r := range p.Spec.Egress {
 			add(r.To)
+		}
+	}
+	for _, p := range snap.ClusterPolicies {
+		ranges = append(ranges, networkRanges(p.Spec.Egress)...)
+	}
+	return ranges
+}
+
+// networkRanges collects the CIDRs of the networks peers of ClusterNetworkPolicy egress rules.
+func networkRanges(rules []npav1beta1.ClusterNetworkPolicyEgressRule) []netip.Prefix {
+	var ranges []netip.Prefix
+	for _, r := range rules {
+		for _, peer := range r.To {
+			for _, n := range peer.Networks {
+				if cidr, err := netip.ParsePrefix(string(n)); err == nil {
+					ranges = append(ranges, cidr.Masked())
+				}
+			}
 		}
 	}
 
