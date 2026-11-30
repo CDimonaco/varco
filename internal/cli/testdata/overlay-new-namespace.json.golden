@@ -1,0 +1,190 @@
+exit: 0
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Deployment",
+      "namespace": "batch",
+      "name": "job"
+    },
+    "destination": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "backend"
+    },
+    "port": {
+      "number": 8080,
+      "protocol": "TCP"
+    }
+  },
+  "before": {
+    "result": "Undetermined",
+    "summary": "job to backend on 8080/TCP is undetermined: the labels of namespace batch could not be read",
+    "groups": [
+      {
+        "id": "source:batch/job",
+        "namespace": "batch",
+        "labels": {
+          "app": "job"
+        },
+        "origin": "NotDeployed",
+        "pods": [
+          {
+            "name": "job",
+            "ips": []
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:batch/job",
+        "destination": "destination:shop/backend-1",
+        "result": "Undetermined",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Unknown",
+          "selecting": [
+            "shop/from-team-batch"
+          ],
+          "allowing": [],
+          "missing": [
+            {
+              "namespace": "",
+              "kind": "Namespace",
+              "name": "batch"
+            }
+          ],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  },
+  "after": {
+    "result": "Reachable",
+    "summary": "job can reach backend on 8080/TCP",
+    "groups": [
+      {
+        "id": "source:batch/job",
+        "namespace": "batch",
+        "labels": {
+          "app": "job"
+        },
+        "origin": "NotDeployed",
+        "pods": [
+          {
+            "name": "job",
+            "ips": []
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:batch/job",
+        "destination": "destination:shop/backend-1",
+        "result": "Reachable",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Allowed",
+          "selecting": [
+            "shop/from-team-batch"
+          ],
+          "allowing": [
+            {
+              "layer": "NetworkPolicy",
+              "policy": "shop/from-team-batch",
+              "direction": "Ingress",
+              "rule": 0,
+              "peer": 0
+            }
+          ],
+          "missing": [],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  },
+  "changed": [
+    {
+      "source": "source:batch/job",
+      "destination": "destination:shop/backend-1"
+    }
+  ]
+}
+--- stderr

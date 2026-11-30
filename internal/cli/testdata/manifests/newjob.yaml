@@ -1,0 +1,7 @@
+# A source that does not exist in the cluster yet.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: newjob, namespace: shop}
+spec:
+  selector: {matchLabels: {app: newjob}}
+  template: {metadata: {labels: {app: newjob}}, spec: {containers: [{name: main}]}}

@@ -1,0 +1,17 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: web/pod/web-1 -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: REACHABLE
+web-1 can reach backend on 80/TCP
+
+[1] web/web-1 [app=web] -> shop/backend-1,backend-2 [app=backend]
+    REACHABLE
+    egress:   not isolated
+    ingress:  allowed by shop/from-web ingress[0].from[0]
+              selected by shop/from-web
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

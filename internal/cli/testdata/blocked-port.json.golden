@@ -1,0 +1,106 @@
+exit: 1
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "frontend"
+    },
+    "destination": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "backend"
+    },
+    "port": {
+      "number": 9090,
+      "protocol": "TCP"
+    }
+  },
+  "verdict": {
+    "result": "NotReachable",
+    "summary": "frontend cannot reach backend on 9090/TCP: ingress blocked by shop/allow-frontend",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          },
+          {
+            "name": "frontend-2",
+            "ips": [
+              "10.0.0.2"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/frontend-1",
+        "destination": "destination:shop/backend-1",
+        "result": "NotReachable",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Blocked",
+          "selecting": [
+            "shop/allow-frontend"
+          ],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  }
+}
+--- stderr

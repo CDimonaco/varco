@@ -1,0 +1,12 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "TargetNotFound",
+    "message": "shop/deployment/frontend could not be read: access is forbidden",
+    "target": "shop/deployment/frontend"
+  }
+}
+--- stderr
+error: shop/deployment/frontend could not be read: access is forbidden

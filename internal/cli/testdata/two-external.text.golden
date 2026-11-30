@@ -1,0 +1,4 @@
+exit: 2
+--- stdout
+--- stderr
+error: source and destination cannot both be ip/ addresses

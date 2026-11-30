@@ -1,0 +1,9 @@
+# Rolls out the backend with a canary label, which shop/deny-canary isolates.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: backend, namespace: shop}
+spec:
+  selector: {matchLabels: {app: backend}}
+  template:
+    metadata: {labels: {app: backend, track: canary}}
+    spec: {containers: [{name: main, ports: [{name: http, containerPort: 8080}]}]}

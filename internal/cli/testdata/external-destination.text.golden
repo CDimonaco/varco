@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> ip/203.0.113.7 on 443/TCP
+
+Result: REACHABLE
+frontend can reach 203.0.113.7 on 443/TCP
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> ip/203.0.113.7
+    REACHABLE
+    egress:   not isolated
+    ingress:  outside the cluster
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

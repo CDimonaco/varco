@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "PolicyNotFound",
+    "message": "policy not found: shop/nope"
+  }
+}
+--- stderr
+error: policy not found: shop/nope

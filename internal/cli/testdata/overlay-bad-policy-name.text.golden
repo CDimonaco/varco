@@ -1,0 +1,4 @@
+exit: 2
+--- stdout
+--- stderr
+error: --without-policy "shop/Bad_Name": expected NAMESPACE/NAME with valid Kubernetes names

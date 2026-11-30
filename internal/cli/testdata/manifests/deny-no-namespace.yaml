@@ -1,0 +1,5 @@
+# A policy without namespace: it goes to the -n namespace, or the context one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny}
+spec: {podSelector: {}, policyTypes: [Ingress]}

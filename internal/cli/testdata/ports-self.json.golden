@@ -1,0 +1,134 @@
+exit: 0
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Pod",
+      "namespace": "shop",
+      "name": "backend-1"
+    },
+    "destination": {
+      "kind": "Pod",
+      "namespace": "shop",
+      "name": "backend-1"
+    }
+  },
+  "verdict": {
+    "result": "Reachable",
+    "summary": "backend-1 can reach backend-1 on all ports",
+    "groups": [
+      {
+        "id": "source:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/backend-1",
+        "destination": "destination:shop/backend-1",
+        "result": "Reachable",
+        "selfTraffic": true,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "ports": {
+            "SCTP": [
+              {
+                "from": 1,
+                "to": 65535
+              }
+            ],
+            "TCP": [
+              {
+                "from": 1,
+                "to": 65535
+              }
+            ],
+            "UDP": [
+              {
+                "from": 1,
+                "to": 65535
+              }
+            ]
+          },
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Blocked",
+          "selecting": [
+            "shop/default-deny"
+          ],
+          "allowing": [],
+          "ports": {},
+          "missing": [],
+          "warnings": [
+            "backend-1 talks to itself: only traffic over localhost is guaranteed, traffic to its own IP depends on the network plugin"
+          ]
+        },
+        "ports": {
+          "SCTP": [
+            {
+              "from": 1,
+              "to": 65535
+            }
+          ],
+          "TCP": [
+            {
+              "from": 1,
+              "to": 65535
+            }
+          ],
+          "UDP": [
+            {
+              "from": 1,
+              "to": 65535
+            }
+          ]
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "backend-1 talks to itself: only traffic over localhost is guaranteed, traffic to its own IP depends on the network plugin",
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  }
+}
+--- stderr

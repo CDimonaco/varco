@@ -1,0 +1,4 @@
+exit: 2
+--- stdout
+--- stderr
+error: kubectl failed: kubectl config view --minify -o json: The connection to the server localhost:8080 was refused - did you specify the right host or port?

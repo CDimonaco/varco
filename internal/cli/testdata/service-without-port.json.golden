@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "a Service destination needs --port, a port of the Service; name its pods' workload to list ports"
+  }
+}
+--- stderr
+error: a Service destination needs --port, a port of the Service; name its pods' workload to list ports

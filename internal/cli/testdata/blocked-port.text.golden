@@ -1,0 +1,16 @@
+exit: 1
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/deployment/backend on 9090/TCP
+
+Result: NOT REACHABLE
+frontend cannot reach backend on 9090/TCP: ingress blocked by shop/allow-frontend
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/allow-frontend allows 9090/TCP from shop/frontend-1,frontend-2 [app=frontend]
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

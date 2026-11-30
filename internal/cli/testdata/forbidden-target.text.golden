@@ -1,0 +1,4 @@
+exit: 2
+--- stdout
+--- stderr
+error: shop/deployment/frontend could not be read: access is forbidden

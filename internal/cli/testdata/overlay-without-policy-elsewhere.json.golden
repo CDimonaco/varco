@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "--without-policy web/x: a policy only selects pods in its own namespace, and web is neither the source nor the destination namespace"
+  }
+}
+--- stderr
+error: --without-policy web/x: a policy only selects pods in its own namespace, and web is neither the source nor the destination namespace

@@ -1,0 +1,112 @@
+exit: 0
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Pod",
+      "namespace": "web",
+      "name": "web-1"
+    },
+    "destination": {
+      "kind": "Service",
+      "namespace": "shop",
+      "name": "backend"
+    },
+    "port": {
+      "number": 80,
+      "protocol": "TCP"
+    },
+    "podPort": {
+      "number": 8080,
+      "protocol": "TCP"
+    }
+  },
+  "verdict": {
+    "result": "Reachable",
+    "summary": "web-1 can reach backend on 80/TCP",
+    "groups": [
+      {
+        "id": "source:web/web-1",
+        "namespace": "web",
+        "labels": {
+          "app": "web"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "web-1",
+            "ips": [
+              "10.0.1.1"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:web/web-1",
+        "destination": "destination:shop/backend-1",
+        "result": "Reachable",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Allowed",
+          "selecting": [
+            "shop/from-web"
+          ],
+          "allowing": [
+            {
+              "layer": "NetworkPolicy",
+              "policy": "shop/from-web",
+              "direction": "Ingress",
+              "rule": 0,
+              "peer": 0
+            }
+          ],
+          "missing": [],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  }
+}
+--- stderr

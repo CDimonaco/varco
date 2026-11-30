@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "--port \"http\": the port must be a number from 1 to 65535"
+  }
+}
+--- stderr
+error: --port "http": the port must be a number from 1 to 65535

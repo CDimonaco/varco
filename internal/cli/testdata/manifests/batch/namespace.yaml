@@ -1,0 +1,4 @@
+# A namespace that does not exist in the cluster yet, with the label shop/from-team-batch selects.
+apiVersion: v1
+kind: Namespace
+metadata: {name: batch, labels: {team: batch}}

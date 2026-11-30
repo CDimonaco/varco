@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "accepts 2 arg(s), received 1"
+  }
+}
+--- stderr
+error: accepts 2 arg(s), received 1

@@ -1,0 +1,18 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/deployment/backend on any port
+
+Result: REACHABLE
+frontend can reach backend on 8080/TCP, 9090/TCP, 30000-30010/TCP
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    Reachable on: 8080/TCP, 9090/TCP, 30000-30010/TCP
+    Blocked: every other port and protocol
+    egress:   not isolated
+    ingress:  allowed by shop/allow-frontend-ports ingress[0].from[0] on 8080/TCP, 9090/TCP, 30000-30010/TCP
+              selected by shop/allow-frontend-ports
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

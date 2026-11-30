@@ -1,0 +1,88 @@
+exit: 0
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "frontend"
+    },
+    "destination": {
+      "ip": "203.0.113.7/32"
+    },
+    "port": {
+      "number": 443,
+      "protocol": "TCP"
+    }
+  },
+  "verdict": {
+    "result": "Reachable",
+    "summary": "frontend can reach 203.0.113.7 on 443/TCP",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          },
+          {
+            "name": "frontend-2",
+            "ips": [
+              "10.0.0.2"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:203.0.113.7/32",
+        "namespace": "",
+        "labels": {},
+        "origin": "External",
+        "cidr": "203.0.113.7/32",
+        "pods": []
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/frontend-1",
+        "destination": "destination:203.0.113.7/32",
+        "result": "Reachable",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "OutsideCluster",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  }
+}
+--- stderr

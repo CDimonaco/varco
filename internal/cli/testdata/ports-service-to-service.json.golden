@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "a Service can only be a destination: name its pods' workload as source"
+  }
+}
+--- stderr
+error: a Service can only be a destination: name its pods' workload as source

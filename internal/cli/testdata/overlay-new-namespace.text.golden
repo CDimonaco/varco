@@ -1,0 +1,35 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: batch/deployment/job -> shop/deployment/backend on 8080/TCP
+
+Before
+
+Result: UNDETERMINED
+job to backend on 8080/TCP is undetermined: the labels of namespace batch could not be read
+
+[1] batch/job (not deployed) [app=job] -> shop/backend-1,backend-2 [app=backend]
+    UNDETERMINED
+    egress:   not isolated
+    ingress:  undetermined
+              selected by shop/from-team-batch
+              not evaluated: labels of namespace batch unreadable
+
+Excluded: none
+
+After
+
+Result: REACHABLE
+job can reach backend on 8080/TCP
+
+[1] batch/job (not deployed) [app=job] -> shop/backend-1,backend-2 [app=backend]
+    REACHABLE
+    egress:   not isolated
+    ingress:  allowed by shop/from-team-batch ingress[0].from[0]
+              selected by shop/from-team-batch
+
+Excluded: none
+
+Changed: batch/job (not deployed) [app=job] -> shop/backend-1,backend-2 [app=backend]
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

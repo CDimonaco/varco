@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "source and destination cannot both be ip/ addresses"
+  }
+}
+--- stderr
+error: source and destination cannot both be ip/ addresses

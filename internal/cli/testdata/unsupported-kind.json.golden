@@ -1,0 +1,12 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UnsupportedKind",
+    "message": "target \"configmap/settings\": kind \"configmap\" is not supported",
+    "target": "configmap/settings"
+  }
+}
+--- stderr
+error: target "configmap/settings": kind "configmap" is not supported

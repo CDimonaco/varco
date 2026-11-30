@@ -1,0 +1,22 @@
+exit: 3
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/pod/frontend-1 -> shop/deployment/backend on 8080/TCP
+
+Before
+
+Result: UNDETERMINED
+frontend-1 to backend on 8080/TCP is undetermined: the Deployment shop/backend could not be read, so whether it already runs, and with which pods, is unknown
+
+Excluded: none
+
+After
+
+Result: UNDETERMINED
+frontend-1 to backend on 8080/TCP is undetermined: the Deployment shop/backend could not be read, so whether it already runs, and with which pods, is unknown
+
+Excluded: none
+
+Changed: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

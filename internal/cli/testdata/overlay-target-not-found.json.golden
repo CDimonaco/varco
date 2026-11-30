@@ -1,0 +1,12 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "TargetNotFound",
+    "message": "shop/deployment/nope not found",
+    "target": "shop/deployment/nope"
+  }
+}
+--- stderr
+error: shop/deployment/nope not found

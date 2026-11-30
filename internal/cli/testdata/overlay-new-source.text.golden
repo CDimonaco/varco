@@ -1,0 +1,32 @@
+exit: 1
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/newjob -> shop/deployment/backend on 8080/TCP
+
+Before
+
+Result: NOT REACHABLE
+newjob cannot reach backend on 8080/TCP: ingress blocked by shop/default-deny
+
+[1] shop/newjob (not deployed) [app=newjob] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/default-deny allows 8080/TCP from shop/newjob (not deployed) [app=newjob]
+
+Excluded: none
+
+After
+
+Result: NOT REACHABLE
+newjob cannot reach backend on 8080/TCP: ingress blocked by shop/default-deny
+
+[1] shop/newjob (not deployed) [app=newjob] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/default-deny allows 8080/TCP from shop/newjob (not deployed) [app=newjob]
+
+Excluded: none
+
+Changed: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

@@ -1,0 +1,16 @@
+exit: 1
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/deployment/backend on any port
+
+Result: NOT REACHABLE
+frontend cannot reach backend on any port: ingress blocked by shop/default-deny
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/default-deny allows any port from shop/frontend-1,frontend-2 [app=frontend]
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

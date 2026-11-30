@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "--without-policy \"shop/Bad_Name\": expected NAMESPACE/NAME with valid Kubernetes names"
+  }
+}
+--- stderr
+error: --without-policy "shop/Bad_Name": expected NAMESPACE/NAME with valid Kubernetes names

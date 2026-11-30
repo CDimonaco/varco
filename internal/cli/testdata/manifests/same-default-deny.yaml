@@ -1,0 +1,5 @@
+# The same shop/default-deny the cluster already has: nothing changes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: shop}
+spec: {podSelector: {}, policyTypes: [Ingress]}

@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/deployment/backend on any port
+
+Result: REACHABLE
+frontend can reach backend on all ports
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    Reachable on: all ports
+    egress:   not isolated
+    ingress:  not isolated
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

@@ -1,0 +1,33 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Before
+
+Result: NOT REACHABLE
+frontend cannot reach backend on 80/TCP: ingress blocked by shop/default-deny
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/default-deny allows 8080/TCP from shop/frontend-1,frontend-2 [app=frontend]
+
+Excluded: none
+
+After
+
+Result: REACHABLE
+frontend can reach backend on 80/TCP
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend (after rollout) [app=backend,track=canary]
+    REACHABLE
+    egress:   not isolated
+    ingress:  not isolated
+
+Excluded: none
+
+Changed: shop/frontend-1,frontend-2 [app=frontend] -> shop/backend (after rollout) [app=backend,track=canary]
+Changed: shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

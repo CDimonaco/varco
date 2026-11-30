@@ -1,0 +1,4 @@
+exit: 2
+--- stdout
+--- stderr
+error: invalid manifest: testdata/manifests/configmap.yaml: document 1: kind "ConfigMap" of apiVersion "v1" is not one varco evaluates

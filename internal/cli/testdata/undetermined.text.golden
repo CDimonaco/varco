@@ -1,0 +1,18 @@
+exit: 3
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: UNDETERMINED
+frontend to backend on 80/TCP is undetermined: the NetworkPolicy objects in namespace shop could not be read
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    UNDETERMINED
+    egress:   undetermined
+              not evaluated: NetworkPolicy objects in namespace shop unreadable
+    ingress:  undetermined
+              not evaluated: NetworkPolicy objects in namespace shop unreadable
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

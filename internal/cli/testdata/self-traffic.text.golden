@@ -1,0 +1,17 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/pod/backend-1 -> shop/pod/backend-1 on 8080/TCP
+
+Result: REACHABLE
+backend-1 can reach backend-1 on 8080/TCP
+
+[1] shop/backend-1 [app=backend] -> shop/backend-1 [app=backend]
+    REACHABLE: a pod reaching itself, whatever its policies say
+    egress:   not isolated
+    ingress:  blocked: no rule of shop/deny-all allows 8080/TCP from shop/backend-1 [app=backend]
+
+Excluded: none
+Warning: backend-1 talks to itself: only traffic over localhost is guaranteed, traffic to its own IP depends on the network plugin
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

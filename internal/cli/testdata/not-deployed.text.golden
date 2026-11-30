@@ -1,0 +1,16 @@
+exit: 0
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/deployment/worker on 80/TCP
+
+Result: REACHABLE
+frontend can reach worker on 80/TCP
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/worker (not deployed) [app=worker]
+    REACHABLE
+    egress:   not isolated
+    ingress:  not isolated
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

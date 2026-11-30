@@ -1,0 +1,4 @@
+exit: 2
+--- stdout
+--- stderr
+error: accepts 2 arg(s), received 1

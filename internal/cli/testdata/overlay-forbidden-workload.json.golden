@@ -1,0 +1,81 @@
+exit: 3
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Pod",
+      "namespace": "shop",
+      "name": "frontend-1"
+    },
+    "destination": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "backend"
+    },
+    "port": {
+      "number": 8080,
+      "protocol": "TCP"
+    }
+  },
+  "before": {
+    "result": "Undetermined",
+    "summary": "frontend-1 to backend on 8080/TCP is undetermined: the Deployment shop/backend could not be read, so whether it already runs, and with which pods, is unknown",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  },
+  "after": {
+    "result": "Undetermined",
+    "summary": "frontend-1 to backend on 8080/TCP is undetermined: the Deployment shop/backend could not be read, so whether it already runs, and with which pods, is unknown",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  },
+  "changed": []
+}
+--- stderr

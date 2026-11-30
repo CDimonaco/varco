@@ -1,0 +1,7 @@
+# A Service that does not exist yet, in front of the backend pods that run today.
+apiVersion: v1
+kind: Service
+metadata: {name: api, namespace: shop}
+spec:
+  selector: {app: backend}
+  ports: [{port: 80, targetPort: http}]

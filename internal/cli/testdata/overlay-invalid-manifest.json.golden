@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "InvalidManifest",
+    "message": "invalid manifest: testdata/manifests/configmap.yaml: document 1: kind \"ConfigMap\" of apiVersion \"v1\" is not one varco evaluates"
+  }
+}
+--- stderr
+error: invalid manifest: testdata/manifests/configmap.yaml: document 1: kind "ConfigMap" of apiVersion "v1" is not one varco evaluates
