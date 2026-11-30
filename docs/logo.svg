@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="300" viewBox="0 0 360 300" role="img" aria-labelledby="title">
+  <title id="title">varco: a pod peeking through a gap in a brick wall</title>
+  <defs>
+    <clipPath id="wall">
+      <!-- the wall, with an arched opening cut out of it -->
+      <path clip-rule="evenodd" d="M40 40 H320 V210 H40 Z M150 210 V125 A30 30 0 0 1 210 125 V210 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- the passage seen through the opening -->
+  <path d="M150 210 V125 A30 30 0 0 1 210 125 V210 Z" fill="#2b2d42"/>
+
+  <!-- bricks, clipped to the wall shape -->
+  <g clip-path="url(#wall)">
+    <rect x="40" y="40" width="280" height="170" fill="#c8553d"/>
+    <g fill="#e07a5f" stroke="#9c3d2a" stroke-width="3">
+      <rect x="40" y="40" width="70" height="34" rx="3"/>
+      <rect x="110" y="40" width="70" height="34" rx="3"/>
+      <rect x="180" y="40" width="70" height="34" rx="3"/>
+      <rect x="250" y="40" width="70" height="34" rx="3"/>
+      <rect x="5" y="74" width="70" height="34" rx="3"/>
+      <rect x="75" y="74" width="70" height="34" rx="3"/>
+      <rect x="145" y="74" width="70" height="34" rx="3"/>
+      <rect x="215" y="74" width="70" height="34" rx="3"/>
+      <rect x="285" y="74" width="70" height="34" rx="3"/>
+      <rect x="40" y="108" width="70" height="34" rx="3"/>
+      <rect x="110" y="108" width="70" height="34" rx="3"/>
+      <rect x="180" y="108" width="70" height="34" rx="3"/>
+      <rect x="250" y="108" width="70" height="34" rx="3"/>
+      <rect x="5" y="142" width="70" height="34" rx="3"/>
+      <rect x="75" y="142" width="70" height="34" rx="3"/>
+      <rect x="145" y="142" width="70" height="34" rx="3"/>
+      <rect x="215" y="142" width="70" height="34" rx="3"/>
+      <rect x="285" y="142" width="70" height="34" rx="3"/>
+      <rect x="40" y="176" width="70" height="34" rx="3"/>
+      <rect x="110" y="176" width="70" height="34" rx="3"/>
+      <rect x="180" y="176" width="70" height="34" rx="3"/>
+      <rect x="250" y="176" width="70" height="34" rx="3"/>
+    </g>
+  </g>
+
+  <!-- the opening's outline and the ground -->
+  <path d="M150 210 V125 A30 30 0 0 1 210 125 V210" fill="none" stroke="#9c3d2a" stroke-width="4"/>
+  <rect x="30" y="208" width="300" height="6" rx="3" fill="#6d6875"/>
+
+  <!-- a pod, a round blue fellow with a hexagon badge, peeking through the gap -->
+  <g transform="translate(180 178)">
+    <circle r="27" fill="#3d7dd8" stroke="#1f4e96" stroke-width="3"/>
+    <path d="M0 -15 L13 -7.5 V7.5 L0 15 L-13 7.5 V-7.5 Z" fill="none" stroke="#ffffff" stroke-width="2.5" opacity="0.35"/>
+    <circle cx="-9" cy="-4" r="5" fill="#ffffff"/>
+    <circle cx="9" cy="-4" r="5" fill="#ffffff"/>
+    <circle cx="-7" cy="-3" r="2.4" fill="#1b1b1f"/>
+    <circle cx="11" cy="-3" r="2.4" fill="#1b1b1f"/>
+    <path d="M-8 9 Q0 15 8 9" fill="none" stroke="#1b1b1f" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- a hand on the edge of the gap -->
+    <circle cx="27" cy="2" r="6" fill="#3d7dd8" stroke="#1f4e96" stroke-width="2.5"/>
+  </g>
+
+  <!-- the name -->
+  <text x="180" y="270" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="44" font-weight="700" fill="#c8553d" letter-spacing="2">varco</text>
+</svg>
