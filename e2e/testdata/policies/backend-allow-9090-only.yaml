@@ -1,0 +1,14 @@
+# The backend accepts anyone on 9090/TCP and nothing else, so the Service port 80, which targets
+# 8080, is closed. The README demo uses it too.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-allow-9090-only
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels: {app: backend}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - {port: 9090, protocol: TCP}

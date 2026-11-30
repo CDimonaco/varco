@@ -1,0 +1,12 @@
+# A client in another namespace, for the cross-namespace cases.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: client
+  namespace: web
+  labels: {app: client}
+spec:
+  containers:
+    - name: agnhost
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+      args: [pause]

@@ -1,0 +1,54 @@
+# The shop application: a frontend that only connects out, a backend that serves TCP 8080
+# (named http) and 9090, and a Service in front of the backend. agnhost is the image the
+# upstream NetworkPolicy suite uses; its version is the one Kubernetes v1.37.0 tests with.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: frontend}
+  template:
+    metadata:
+      labels: {app: frontend}
+    spec:
+      containers:
+        - name: agnhost
+          image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+          args: [pause]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: backend}
+  template:
+    metadata:
+      labels: {app: backend}
+    spec:
+      containers:
+        - name: agnhost
+          image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+          args: [porter]
+          env:
+            - {name: SERVE_TCP_PORT_8080, value: backend}
+            - {name: SERVE_TCP_PORT_9090, value: backend}
+          ports:
+            - {name: http, containerPort: 8080, protocol: TCP}
+            - {name: admin, containerPort: 9090, protocol: TCP}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: shop
+spec:
+  selector: {app: backend}
+  ports:
+    - {port: 80, targetPort: http, protocol: TCP}
