@@ -157,3 +157,39 @@ func (s *PortSetSuite) TestString() {
 	s.Equal("all ports", engine.AllPorts().String())
 	s.Equal("no port", engine.PortSet{}.String())
 }
+
+func (s *PortSetSuite) TestSubtract() {
+	tcp := func(from, to int32) engine.PortSet { return engine.PortRangeSet(corev1.ProtocolTCP, from, to) }
+	udp := func(from, to int32) engine.PortSet { return engine.PortRangeSet(corev1.ProtocolUDP, from, to) }
+	cases := []struct {
+		name string
+		s, o engine.PortSet
+		want engine.PortSet
+	}{
+		{"disjoint", tcp(80, 90), tcp(100, 110), tcp(80, 90)},
+		{"overlap at the start", tcp(80, 90), tcp(70, 85), tcp(86, 90)},
+		{"overlap at the end", tcp(80, 90), tcp(85, 95), tcp(80, 84)},
+		{"hole in the middle", tcp(80, 90), tcp(85, 85), tcp(80, 84).Union(tcp(86, 90))},
+		{"nested removes all", tcp(80, 90), tcp(1, 65535), engine.PortSet{}},
+		{"touching ranges stay", tcp(80, 90), tcp(91, 100), tcp(80, 90)},
+		{"last port", tcp(1, 65535), tcp(1, 65534), tcp(65535, 65535)},
+		{"edges of the port space", engine.AllPorts(), tcp(1, 1).Union(tcp(65535, 65535)), tcp(2, 65534).
+			Union(udp(1, 65535)).Union(engine.PortRangeSet(corev1.ProtocolSCTP, 1, 65535))},
+		{"other protocol untouched", tcp(80, 90).Union(udp(53, 53)), udp(1, 65535), tcp(80, 90)},
+		{
+			"several holes",
+			tcp(1, 100),
+			tcp(10, 20).Union(tcp(30, 40)),
+			tcp(1, 9).Union(tcp(21, 29)).Union(tcp(41, 100)),
+		},
+		{"empty minus anything", engine.PortSet{}, tcp(80, 80), engine.PortSet{}},
+		{"anything minus empty", tcp(80, 80), engine.PortSet{}, tcp(80, 80)},
+		{"all minus all", engine.AllPorts(), engine.AllPorts(), engine.PortSet{}},
+	}
+	for _, c := range cases {
+		got := c.s.Subtract(c.o)
+		s.True(c.want.Equal(got), "%s: got %s, want %s", c.name, got, c.want)
+		s.True(got.Intersect(c.o).IsEmpty(), "%s: result overlaps the subtracted set", c.name)
+		s.True(got.Union(c.s.Intersect(c.o)).Equal(c.s), "%s: result and removed part do not rebuild s", c.name)
+	}
+}
