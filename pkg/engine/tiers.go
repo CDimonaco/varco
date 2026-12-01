@@ -15,12 +15,32 @@ import (
 // ClusterNetworkPolicies, NetworkPolicies, Baseline tier ClusterNetworkPolicies, then the default,
 // which allows.
 
+// Kinds of the earlier policy.networking.k8s.io/v1alpha1 API, which varco detects and does not
+// evaluate.
+const (
+	kindAdminNetworkPolicy         = "AdminNetworkPolicy"
+	kindBaselineAdminNetworkPolicy = "BaselineAdminNetworkPolicy"
+)
+
 // evaluateSide decides one direction for one pod group: the egress of self (the source) towards
 // other, or the ingress of self (the destination) from other. dst is always the destination
 // group, whose container ports resolve named ports in both directions, and port is the port on
 // the destination pods. With a nil port the side collects in Ports what it allows; the caller
 // fills in the ports of a side that is not isolated.
 func evaluateSide(snap Snapshot, dir Direction, self, other, dst PodGroup, port *Port) SideVerdict {
+	side := walkLayers(snap, dir, self, other, dst, port)
+	if side.State == SideOutsideCluster {
+		return side
+	}
+	// A forbidden list or the earlier admin policies may override any layer. The side keeps what
+	// the evaluated layers say, and the pair is made undetermined (incompleteClusterPolicies).
+	side.Missing = append(side.Missing, snap.clusterMissing()...)
+
+	return side
+}
+
+// walkLayers runs the layers in order for evaluateSide.
+func walkLayers(snap Snapshot, dir Direction, self, other, dst PodGroup, port *Port) SideVerdict {
 	side := evaluateNetworkPolicies(snap, dir, self, other, dst, port)
 	if side.State == SideOutsideCluster {
 		return side
@@ -112,15 +132,25 @@ func (s Snapshot) clusterPoliciesFor(dir Direction, self PodGroup) ([]clusterCan
 	var admin, baseline []clusterCandidate
 	for i := range s.ClusterPolicies {
 		p := &s.ClusterPolicies[i]
-		if (dir == DirectionIngress && len(p.Spec.Ingress) == 0) ||
-			(dir == DirectionEgress && len(p.Spec.Egress) == 0) {
+		// A field varco does not know inside a rule list concerns that direction only; anywhere
+		// else it may change the subject, the rules or the policy's place in the walk.
+		field, unsupported := s.unsupportedClusterField(p.Name)
+		rulesOnly := strings.HasPrefix(field, "spec.ingress[") || strings.HasPrefix(field, "spec.egress[")
+		ownDirection := strings.HasPrefix(field, "spec."+strings.ToLower(string(dir))+"[")
+		everywhere := unsupported && !rulesOnly
+		hasRules := (dir == DirectionIngress && len(p.Spec.Ingress) > 0) ||
+			(dir == DirectionEgress && len(p.Spec.Egress) > 0)
+		if !hasRules && !everywhere && (!unsupported || !ownDirection) {
 			continue
 		}
 		result, missing := clusterSubjectSelects(s, p, self)
-		if result == noMatch {
+		if result == noMatch && !everywhere {
 			continue
 		}
 		c := clusterCandidate{policy: p, layer: LayerAdmin, subject: result, missing: missing}
+		if everywhere {
+			c.upfront = []Missing{refField(p.Name, field)}
+		}
 		switch p.Spec.Tier {
 		case npav1beta1.BaselineTier:
 			c.layer = LayerBaseline
@@ -248,6 +278,9 @@ func firstMatchingRule(
 	if c.subject == unknown {
 		return RuleRef{}, unknown, c.missing, nil
 	}
+	if field, ok := snap.unsupportedClusterField(p.Name); ok {
+		return RuleRef{}, unknown, []Missing{refField(p.Name, field)}, nil
+	}
 	var warnings []string
 	for i, r := range clusterRules(p, dir) {
 		m := matchClusterRule(snap, p.Name, r, other, dst, port)
@@ -265,4 +298,33 @@ func firstMatchingRule(
 	}
 
 	return RuleRef{}, noMatch, nil, warnings
+}
+
+// clusterMissing returns what keeps every side from being certain: a forbidden list of
+// ClusterNetworkPolicies or of the earlier admin policies, and the earlier admin policies found.
+func (s Snapshot) clusterMissing() []Missing {
+	var missing []Missing
+	for _, kind := range []string{kindClusterNetworkPolicy, kindAdminNetworkPolicy, kindBaselineAdminNetworkPolicy} {
+		if s.hasGap("", kind) {
+			missing = append(missing, Missing{Kind: kind})
+		}
+	}
+	for _, ref := range s.LegacyAdminPolicies {
+		kind, name, _ := strings.Cut(ref, "/")
+		missing = append(missing, Missing{Kind: kind, Name: name})
+	}
+
+	return missing
+}
+
+// unsupportedClusterField returns the unknown field of the ClusterNetworkPolicy called name when
+// it is listed in Unsupported.
+func (s Snapshot) unsupportedClusterField(name string) (string, bool) {
+	for _, u := range s.Unsupported {
+		if u.Namespace == "" && u.Name == name {
+			return u.Field, true
+		}
+	}
+
+	return "", false
 }
