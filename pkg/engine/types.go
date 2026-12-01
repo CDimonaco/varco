@@ -214,13 +214,22 @@ type ExcludedPod struct {
 	Reason ExclusionReason
 }
 
-// Layer is the policy layer that produced a decision. Evaluation runs the layers in order:
-// cluster admin policies, NetworkPolicies, cluster baseline policies. This release evaluates
-// only [LayerNetworkPolicy].
+// Layer is the policy layer that produced a decision. Evaluation runs the layers in order, as
+// the Tier documentation of policy.networking.k8s.io/v1beta1 sets: [LayerAdmin],
+// [LayerNetworkPolicy], [LayerBaseline], then [LayerDefault].
 type Layer string
 
-// LayerNetworkPolicy is the namespaced networking.k8s.io/v1 NetworkPolicy layer.
-const LayerNetworkPolicy Layer = "NetworkPolicy"
+// The policy layers, in evaluation order.
+const (
+	// LayerAdmin is the Admin tier of ClusterNetworkPolicy.
+	LayerAdmin Layer = "Admin"
+	// LayerNetworkPolicy is the namespaced networking.k8s.io/v1 NetworkPolicy layer.
+	LayerNetworkPolicy Layer = "NetworkPolicy"
+	// LayerBaseline is the Baseline tier of ClusterNetworkPolicy.
+	LayerBaseline Layer = "Baseline"
+	// LayerDefault means no layer decided: Kubernetes allows the connection.
+	LayerDefault Layer = "Default"
+)
 
 // Direction is the direction of traffic a policy rule applies to.
 type Direction string
@@ -231,15 +240,22 @@ const (
 	DirectionEgress  Direction = "Egress"
 )
 
-// RuleRef points to the part of a policy that allowed a connection.
+// RuleRef points to the part of a policy that allowed, denied or passed on a connection.
 type RuleRef struct {
 	Layer Layer
-	// Policy is "namespace/name".
+	// Policy is "namespace/name" for a NetworkPolicy and the name alone for a
+	// ClusterNetworkPolicy, which is cluster-scoped.
 	Policy    string
 	Direction Direction
 	// Rule is the index of the rule in the policy's ingress or egress list.
 	Rule int
-	// Peer is the index of the matching peer, nil when the rule's peer list is empty.
+	// Action is the action of a ClusterNetworkPolicy rule, or the action it takes when it fails
+	// closed. It is empty for a NetworkPolicy rule, whose only effect is to allow.
+	Action npav1beta1.ClusterNetworkPolicyRuleAction
+	// RuleName is the name of a ClusterNetworkPolicy rule, empty when the rule has none.
+	RuleName string
+	// Peer is the index of the matching peer, nil when the rule's peer list is empty or the rule
+	// failed closed.
 	Peer *int
 	// Port is the index of the matching port entry, nil when the rule's port list is empty or
 	// the query has no port.
@@ -279,8 +295,19 @@ type SideVerdict struct {
 	State     SideState
 	// Selecting lists, as "namespace/name", the policies that select the group for Direction.
 	Selecting []string
+	// ClusterSelecting lists the ClusterNetworkPolicies whose subject selects the group and that
+	// have rules for Direction, in evaluation order. A policy whose layer comes after Layer was
+	// not consulted, and neither was a NetworkPolicy in Selecting when Layer is [LayerAdmin].
+	ClusterSelecting []ClusterPolicyRef
+	// Layer is the layer that decided the side: [LayerDefault] when none did, and empty when the
+	// side is outside the cluster or could not be decided.
+	Layer Layer
 	// Allowing lists the rules that allow the connection, for a query with a port.
 	Allowing []RuleRef
+	// Denying lists the ClusterNetworkPolicy Deny rules that decided the side.
+	Denying []RuleRef
+	// Passed lists the Pass rules met before the deciding layer, in evaluation order.
+	Passed []RuleRef
 	// Ports is the set this side allows towards the other group, for a query without a port.
 	Ports PortSet
 	// Missing lists what made the side unknown.
@@ -343,4 +370,10 @@ type Comparison struct {
 	After  Verdict
 	// Changed lists the pairs whose result or allowed ports differ.
 	Changed []PairKey
+}
+
+// ClusterPolicyRef names a ClusterNetworkPolicy and the layer of its tier.
+type ClusterPolicyRef struct {
+	Name  string
+	Layer Layer
 }
