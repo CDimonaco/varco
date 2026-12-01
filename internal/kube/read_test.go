@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -276,7 +277,7 @@ func (s *ReadSuite) TestExternalTargetsReadNothing() {
 	for _, call := range c.Calls() {
 		s.NotContains(call, "")
 	}
-	s.Len(c.Calls(), 4, "namespace, pods and policies of web, plus the deployment")
+	s.Len(c.Calls(), 9, "namespace, pods and policies of web, the deployment, and the cluster-scoped policy reads")
 }
 
 func (s *ReadSuite) TestEveryWorkloadKindIsReadWithItsResource() {
@@ -325,4 +326,212 @@ func (s *ReadSuite) TestWithoutAKubeconfigContext() {
 
 	s.Require().NoError(err)
 	s.Equal(engine.Context{Name: "(none)", Cluster: "https://10.0.0.1", Namespace: "default"}, kctx)
+}
+
+const (
+	cnpV1beta1  = "clusternetworkpolicies.v1beta1.policy.networking.k8s.io"
+	cnpV1alpha2 = "clusternetworkpolicies.v1alpha2.policy.networking.k8s.io"
+	cnpAny      = "clusternetworkpolicies.policy.networking.k8s.io"
+	anp         = "adminnetworkpolicies.v1alpha1.policy.networking.k8s.io"
+	banp        = "baselineadminnetworkpolicies.v1alpha1.policy.networking.k8s.io"
+)
+
+// cnpObject is a ClusterNetworkPolicy as kubectl prints it, at apiVersion.
+func cnpObject(apiVersion, name string) json.RawMessage {
+	return json.RawMessage(`{"apiVersion": "policy.networking.k8s.io/` + apiVersion + `",
+		"kind": "ClusterNetworkPolicy", "metadata": {"name": "` + name + `"},
+		"spec": {"tier": "Admin", "priority": 10, "subject": {"namespaces": {}},
+			"ingress": [{"name": "deny-all", "action": "Deny", "from": [{"namespaces": {}}]}]}}`)
+}
+
+func (s *ReadSuite) TestClusterNetworkPolicies() {
+	s.Run("read as v1beta1", func() {
+		c := cluster()
+		c.Objects[cnpV1beta1] = map[string][]any{"": {cnpObject("v1beta1", "guard")}}
+
+		snap := s.read(c)
+
+		s.Require().Len(snap.ClusterPolicies, 1)
+		s.Equal("guard", snap.ClusterPolicies[0].Name)
+		s.Len(snap.ClusterPolicies[0].Spec.Ingress, 1)
+		s.Empty(snap.Gaps)
+	})
+	s.Run("read as v1alpha2 when v1beta1 is not served", func() {
+		c := cluster()
+		c.Objects[cnpV1alpha2] = map[string][]any{"": {cnpObject("v1alpha2", "older")}}
+
+		snap := s.read(c)
+
+		s.Require().Len(snap.ClusterPolicies, 1)
+		s.Equal("older", snap.ClusterPolicies[0].Name)
+	})
+	s.Run("an API that is not installed changes nothing", func() {
+		snap := s.read(cluster())
+
+		s.Empty(snap.ClusterPolicies)
+		s.Empty(snap.LegacyAdminPolicies)
+		s.Empty(snap.Gaps)
+		s.Empty(snap.Unsupported)
+	})
+	s.Run("a forbidden list is a gap", func() {
+		c := cluster()
+		c.Objects[cnpV1beta1] = map[string][]any{}
+		c.Forbidden = []string{cnpV1beta1 + " "}
+
+		snap := s.read(c)
+
+		s.Equal([]engine.Gap{{Kind: "ClusterNetworkPolicy"}}, snap.Gaps)
+	})
+	s.Run("an unknown field is kept and unsupported", func() {
+		c := cluster()
+		c.Objects[cnpV1beta1] = map[string][]any{"": {json.RawMessage(`{"metadata": {"name": "future"},
+			"spec": {"tier": "Admin", "priority": 1, "subject": {"namespaces": {}},
+				"egress": [{"action": "Deny", "to": [{"satellites": {}}]}]}}`)}}
+
+		snap := s.read(c)
+
+		s.Len(snap.ClusterPolicies, 1)
+		s.Equal(
+			[]engine.UnsupportedPolicy{{Name: "future", Field: "spec.egress[0].to[0].satellites"}},
+			snap.Unsupported,
+		)
+	})
+	s.Run("the earlier API is detected", func() {
+		c := cluster()
+		c.Objects[anp] = map[string][]any{"": {json.RawMessage(`{"metadata": {"name": "old-guard"}}`)}}
+		c.Objects[banp] = map[string][]any{"": {json.RawMessage(`{"metadata": {"name": "default"}}`)}}
+
+		snap := s.read(c)
+
+		s.Equal(
+			[]string{"AdminNetworkPolicy/old-guard", "BaselineAdminNetworkPolicy/default"},
+			snap.LegacyAdminPolicies,
+		)
+	})
+	s.Run("a forbidden list of the earlier API is a gap", func() {
+		c := cluster()
+		c.Objects[anp] = map[string][]any{}
+		c.Forbidden = []string{anp + " "}
+
+		snap := s.read(c)
+
+		s.Equal([]engine.Gap{{Kind: "AdminNetworkPolicy"}}, snap.Gaps)
+	})
+	s.Run("v1beta1 wins when both versions are served", func() {
+		c := cluster()
+		c.Objects[cnpV1beta1] = map[string][]any{"": {cnpObject("v1beta1", "new")}}
+		c.Objects[cnpV1alpha2] = map[string][]any{"": {cnpObject("v1alpha2", "old")}}
+
+		snap := s.read(c)
+
+		s.Require().Len(snap.ClusterPolicies, 1)
+		s.Equal("new", snap.ClusterPolicies[0].Name)
+	})
+	s.Run("an API served in a version varco cannot read is a gap", func() {
+		c := cluster()
+		c.Objects[cnpAny] = map[string][]any{"": {cnpObject("v1", "future")}}
+
+		snap := s.read(c)
+
+		s.Empty(snap.ClusterPolicies)
+		s.Equal([]engine.Gap{{Kind: "ClusterNetworkPolicy"}}, snap.Gaps)
+	})
+	s.Run("a required resource type that is not served is an error", func() {
+		c := cluster()
+		run := func(ctx context.Context, args []string) ([]byte, []byte, error) {
+			if slices.Contains(args, "networkpolicies") {
+				return nil, []byte(`error: the server doesn't have a resource type "networkpolicies"`),
+					errors.New("exit status 1")
+			}
+
+			return c.Run(ctx, args)
+		}
+
+		_, err := kube.Read(s.T().Context(), run, flags, engine.Context{}, targets()...)
+
+		s.Require().ErrorIs(err, kube.ErrKubectl)
+	})
+	s.Run("a forbidden v1alpha2 fallback is a gap", func() {
+		c := cluster()
+		c.Objects[cnpV1alpha2] = map[string][]any{}
+		c.Forbidden = []string{cnpV1alpha2 + " "}
+
+		snap := s.read(c)
+
+		s.Equal([]engine.Gap{{Kind: "ClusterNetworkPolicy"}}, snap.Gaps)
+	})
+	s.Run("a forbidden list of earlier baseline policies is a gap", func() {
+		c := cluster()
+		c.Objects[banp] = map[string][]any{}
+		c.Forbidden = []string{banp + " "}
+
+		snap := s.read(c)
+
+		s.Equal([]engine.Gap{{Kind: "BaselineAdminNetworkPolicy"}}, snap.Gaps)
+	})
+	s.Run("every earlier policy is named", func() {
+		c := cluster()
+		c.Objects[anp] = map[string][]any{"": {
+			json.RawMessage(`{"metadata": {"name": "a"}}`), json.RawMessage(`{"metadata": {"name": "b"}}`),
+		}}
+
+		snap := s.read(c)
+
+		s.Equal([]string{"AdminNetworkPolicy/a", "AdminNetworkPolicy/b"}, snap.LegacyAdminPolicies)
+	})
+	s.Run("a malformed ClusterNetworkPolicy is an error", func() {
+		c := cluster()
+		c.Objects[cnpV1beta1] = map[string][]any{"": {json.RawMessage(`{"metadata": {"name": "x"},
+			"spec": {"tier": "Admin", "priority": "high"}}`)}}
+
+		_, err := kube.Read(s.T().Context(), c.Run, flags, engine.Context{}, targets()...)
+
+		s.Require().ErrorIs(err, kube.ErrKubectl)
+	})
+	for _, resource := range []string{cnpV1beta1, anp, banp} {
+		s.Run("any other failure of "+resource+" is an error", func() {
+			c := cluster()
+			run := func(ctx context.Context, args []string) ([]byte, []byte, error) {
+				if slices.Contains(args, resource) {
+					return nil, []byte("Error from server (InternalError): etcdserver: request timed out"),
+						errors.New("exit status 1")
+				}
+
+				return c.Run(ctx, args)
+			}
+
+			_, err := kube.Read(s.T().Context(), run, flags, engine.Context{}, targets()...)
+
+			s.Require().ErrorIs(err, kube.ErrKubectl, "a failed read must not look like a cluster without the API")
+		})
+		s.Run("malformed output of "+resource+" is an error", func() {
+			c := cluster()
+			run := func(ctx context.Context, args []string) ([]byte, []byte, error) {
+				if slices.Contains(args, resource) {
+					return []byte("not json"), nil, nil
+				}
+
+				return c.Run(ctx, args)
+			}
+
+			_, err := kube.Read(s.T().Context(), run, flags, engine.Context{}, targets()...)
+
+			s.Require().ErrorIs(err, kube.ErrKubectl)
+		})
+	}
+	s.Run("the cluster-scoped reads are lists without namespace", func() {
+		c := cluster()
+		s.read(c)
+
+		var cluster [][]string
+		for _, call := range c.Calls() {
+			if strings.HasSuffix(call[len(flags)+1], ".policy.networking.k8s.io") {
+				cluster = append(cluster, call[len(flags):])
+			}
+		}
+		s.ElementsMatch([][]string{
+			{"get", cnpV1beta1, "-o", "json"}, {"get", cnpV1alpha2, "-o", "json"}, {"get", cnpAny, "-o", "json"},
+			{"get", anp, "-o", "json"}, {"get", banp, "-o", "json"},
+		}, cluster)
+	})
 }

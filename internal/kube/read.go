@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	sigsjson "sigs.k8s.io/json"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 
 	"github.com/CDimonaco/varco/pkg/engine"
 )
@@ -113,11 +114,15 @@ const (
 	outputJSON = "json"
 )
 
-// errForbidden, errNotFound and errNoContext classify kubectl failures varco can carry on with.
+// errForbidden, errNotFound, errNotServed and errNoContext classify kubectl failures varco can
+// carry on with.
 var (
 	errForbidden = errors.New("forbidden")
 	errNotFound  = errors.New("not found")
-	errNoContext = errors.New("no kubeconfig context")
+	errNotServed = errors.New("resource type not served")
+	// errUnreadableVersion marks an API that is installed in none of the versions varco reads.
+	errUnreadableVersion = errors.New("served in a version varco cannot read")
+	errNoContext         = errors.New("no kubeconfig context")
 )
 
 // ErrInvalidName is returned for a namespace or object name that is not a valid Kubernetes name.
@@ -136,6 +141,8 @@ func kubectl(ctx context.Context, run Runner, flags []string, args ...string) ([
 		return nil, fmt.Errorf("%w: %s", errForbidden, message)
 	case strings.Contains(message, "(NotFound)"):
 		return nil, fmt.Errorf("%w: %s", errNotFound, message)
+	case strings.Contains(message, "the server doesn't have a resource type"):
+		return nil, fmt.Errorf("%w: %s", errNotServed, message)
 	case strings.Contains(message, "current-context must exist"):
 		return nil, fmt.Errorf("%w: %s", errNoContext, message)
 	case message == "":
@@ -152,16 +159,46 @@ type read struct {
 	// NotFound for a missing namespace (it is empty); a NotFound on a list means the API itself is
 	// not served, which must fail rather than look like an empty, open namespace.
 	object bool
+	// optional is true for the read of an API that may not be installed: a resource type the
+	// server does not serve then reads as nothing.
+	optional bool
+	// fallback is read instead when the server does not serve the resource type of args.
+	fallback []string
+	// probe is read when neither args nor fallback is served. If it is served, the API is installed
+	// in a version varco cannot read, and the read counts as a gap: treating it as not installed
+	// would drop every policy of that resource without notice.
+	probe []string
 	// gap is recorded when the read is forbidden.
 	gap engine.Gap
 	// store decodes the output into the snapshot.
 	store func(snap *engine.Snapshot, out []byte) error
 }
 
+// run runs the read, then its fallback and its probe when the server does not serve the resource
+// type.
+func (r read) run(ctx context.Context, run Runner, flags []string) ([]byte, error) {
+	out, err := kubectl(ctx, run, flags, r.args...)
+	if errors.Is(err, errNotServed) && r.fallback != nil {
+		out, err = kubectl(ctx, run, flags, r.fallback...)
+	}
+	if !errors.Is(err, errNotServed) || r.probe == nil {
+		return out, err
+	}
+	switch _, probeErr := kubectl(ctx, run, flags, r.probe...); {
+	case errors.Is(probeErr, errNotServed):
+		return nil, err
+	case probeErr != nil:
+		return nil, probeErr
+	default:
+		return nil, errUnreadableVersion
+	}
+}
+
 // Read builds the snapshot for a query between targets: the Namespace objects, pods and
-// NetworkPolicies of the targets' namespaces, and the target objects themselves.
-// Nothing outside those namespaces is read. Reads run in parallel; a forbidden read becomes a
-// Gap and a missing target object is left out for the engine to report.
+// NetworkPolicies of the targets' namespaces, the target objects themselves, and the cluster-scoped
+// policies of the Network Policy API when it is installed. Nothing else is read. Reads run in
+// parallel; a forbidden read becomes a Gap and a missing target object is left out for the engine
+// to report.
 func Read(
 	ctx context.Context, run Runner, flags []string, kctx engine.Context, targets ...engine.Target,
 ) (engine.Snapshot, error) {
@@ -173,7 +210,7 @@ func Read(
 	errs := make([]error, len(reads))
 	var wg sync.WaitGroup
 	for i, r := range reads {
-		wg.Go(func() { outputs[i], errs[i] = kubectl(ctx, run, flags, r.args...) })
+		wg.Go(func() { outputs[i], errs[i] = r.run(ctx, run, flags) })
 	}
 	wg.Wait()
 
@@ -182,9 +219,12 @@ func Read(
 	snap := engine.Snapshot{Context: kctx}
 	for i, r := range reads {
 		switch {
-		case errors.Is(errs[i], errForbidden):
+		case errors.Is(errs[i], errForbidden), errors.Is(errs[i], errUnreadableVersion):
 			snap.Gaps = append(snap.Gaps, r.gap)
 		case errors.Is(errs[i], errNotFound) && r.object:
+		case errors.Is(errs[i], errNotServed) && r.optional:
+		case errors.Is(errs[i], errNotServed):
+			return engine.Snapshot{}, fmt.Errorf("%w: %w", ErrKubectl, errs[i])
 		case errors.Is(errs[i], errNotFound):
 			return engine.Snapshot{}, fmt.Errorf("%w: %w", ErrKubectl, errs[i])
 		case errs[i] != nil:
@@ -242,6 +282,10 @@ func readsFor(targets []engine.Target) []read {
 		)
 	}
 
+	if len(namespaces) > 0 {
+		reads = append(reads, clusterReads()...)
+	}
+
 	for _, t := range targets {
 		resource, ok := resourceOf(t.Kind)
 		if !ok {
@@ -268,6 +312,56 @@ func readsFor(targets []engine.Target) []read {
 	}
 
 	return reads
+}
+
+// The resources of the Network Policy API, version-qualified so kubectl reads exactly that version.
+// ClusterNetworkPolicy is read as v1beta1, or as v1alpha2 on clusters that serve only that version:
+// both versions have the same schema. The earlier AdminNetworkPolicy and BaselineAdminNetworkPolicy
+// are read only to report that they exist.
+const (
+	resourceCNPv1beta1  = "clusternetworkpolicies.v1beta1.policy.networking.k8s.io"
+	resourceCNPv1alpha2 = "clusternetworkpolicies.v1alpha2.policy.networking.k8s.io"
+	resourceCNPAny      = "clusternetworkpolicies.policy.networking.k8s.io"
+	resourceANP         = "adminnetworkpolicies.v1alpha1.policy.networking.k8s.io"
+	resourceBANP        = "baselineadminnetworkpolicies.v1alpha1.policy.networking.k8s.io"
+)
+
+// clusterReads lists the reads of the cluster-scoped policies. They are the only reads outside
+// the targets' namespaces, because these policies have no namespace. A cluster without the
+// API serves none of them, and the snapshot is then the same as without these reads.
+func clusterReads() []read {
+	legacy := func(kind string) func(snap *engine.Snapshot, out []byte) error {
+		return func(snap *engine.Snapshot, out []byte) error {
+			var objects []metav1.PartialObjectMetadata
+			if err := decodeList(out, &objects); err != nil {
+				return err
+			}
+			for _, o := range objects {
+				snap.LegacyAdminPolicies = append(snap.LegacyAdminPolicies, kind+"/"+o.Name)
+			}
+
+			return nil
+		}
+	}
+
+	return []read{
+		{
+			args:     []string{verbGet, resourceCNPv1beta1, "-o", outputJSON},
+			fallback: []string{verbGet, resourceCNPv1alpha2, "-o", outputJSON},
+			probe:    []string{verbGet, resourceCNPAny, "-o", outputJSON},
+			optional: true,
+			gap:      engine.Gap{Kind: "ClusterNetworkPolicy"},
+			store:    storeClusterPolicies,
+		},
+		{
+			args: []string{verbGet, resourceANP, "-o", outputJSON}, optional: true,
+			gap: engine.Gap{Kind: "AdminNetworkPolicy"}, store: legacy("AdminNetworkPolicy"),
+		},
+		{
+			args: []string{verbGet, resourceBANP, "-o", outputJSON}, optional: true,
+			gap: engine.Gap{Kind: "BaselineAdminNetworkPolicy"}, store: legacy("BaselineAdminNetworkPolicy"),
+		},
+	}
 }
 
 // checkNames rejects namespaces and names that are not valid Kubernetes names (DNS-1123). They
@@ -366,6 +460,33 @@ func storePolicies(snap *engine.Snapshot, out []byte) error {
 		if len(strict) > 0 {
 			snap.Unsupported = append(snap.Unsupported, engine.UnsupportedPolicy{
 				Namespace: p.Namespace, Name: p.Name, Field: unknownField(strict[0]),
+			})
+		}
+	}
+
+	return nil
+}
+
+// storeClusterPolicies decodes ClusterNetworkPolicies strictly, as storePolicies does for
+// NetworkPolicies. A ClusterNetworkPolicy has no namespace, and its Unsupported entry has none
+// either.
+func storeClusterPolicies(snap *engine.Snapshot, out []byte) error {
+	var list struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(out, &list); err != nil {
+		return err
+	}
+	for _, raw := range list.Items {
+		var p npav1beta1.ClusterNetworkPolicy
+		strict, err := sigsjson.UnmarshalStrict(raw, &p)
+		if err != nil {
+			return err
+		}
+		snap.ClusterPolicies = append(snap.ClusterPolicies, p)
+		if len(strict) > 0 {
+			snap.Unsupported = append(snap.Unsupported, engine.UnsupportedPolicy{
+				Name: p.Name, Field: unknownField(strict[0]),
 			})
 		}
 	}

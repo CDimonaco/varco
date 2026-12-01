@@ -281,7 +281,7 @@ The text output is for people and its wording may change; the JSON format is ver
 
 ## Permissions
 
-varco only reads, and only in the two namespaces of the question: pods, NetworkPolicies, Services and the workload kinds above, plus the two Namespace objects for their labels. It never creates, updates or deletes anything, and policies in other namespaces are not read because they cannot select either side.
+varco only reads. In the two namespaces of the question it reads pods, NetworkPolicies, Services and the workload kinds above, plus the two Namespace objects for their labels; policies in other namespaces are not read because they cannot select either side. Outside those namespaces it lists only the cluster-scoped policies of the Network Policy API (`policy.networking.k8s.io`): ClusterNetworkPolicies, and the AdminNetworkPolicies and BaselineAdminNetworkPolicies of the earlier API, to report that they are there. On a cluster without that API these reads find nothing and change nothing. It never creates, updates or deletes anything.
 
 A role that covers every question:
 
@@ -303,9 +303,12 @@ rules:
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [get, list]
+  - apiGroups: [policy.networking.k8s.io]
+    resources: [clusternetworkpolicies, adminnetworkpolicies, baselineadminnetworkpolicies]
+    verbs: [list]
 ```
 
-Bound with a ClusterRoleBinding it works for any pair of namespaces. Bound with RoleBindings it works in those namespaces only, and varco cannot read the Namespace objects; their `kubernetes.io/metadata.name` label is still known, since it is derived from the name.
+Bound with a ClusterRoleBinding it works for any pair of namespaces. Bound with RoleBindings it works in those namespaces only: varco cannot read the Namespace objects, whose `kubernetes.io/metadata.name` label is still known since it is derived from the name, and it cannot list the cluster-scoped policies, so on a cluster with the Network Policy API every answer is undetermined.
 
 A forbidden read does not make varco fail. The side that needed it becomes undetermined, the answer exits with 3, and the output names what could not be read. If you can read the destination namespace but not the source's, a source described in a `-f` manifest still gets an undetermined answer that names the source namespace, rather than an error.
 
