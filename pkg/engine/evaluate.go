@@ -62,6 +62,7 @@ func Evaluate(snap Snapshot, q Query) (Verdict, error) {
 	reason := cmp.Or(src.undetermined, dst.undetermined)
 	if reason == "" {
 		verdict.Pairs = evaluatePairs(snap, src.groups, dst.groups, dst.ports, q.Port != nil)
+		reason = incompleteClusterPolicies(snap, verdict.Pairs)
 	}
 
 	// Normalize first: the summary reads the sorted lists, so it is as stable as the rest.
@@ -214,6 +215,36 @@ func aggregate(pairs []PairVerdict) Result {
 	}
 }
 
+// incompleteClusterPolicies makes every pair undetermined when the snapshot misses cluster
+// policies (a forbidden list) or holds earlier admin policies varco does not evaluate: either can
+// override any NetworkPolicy decision. It returns the reason for the summary, with what the
+// layers varco did evaluate say, and "" when nothing is missing.
+func incompleteClusterPolicies(snap Snapshot, pairs []PairVerdict) string {
+	missing := snap.clusterMissing()
+	if len(missing) == 0 {
+		return ""
+	}
+	alone := aggregate(pairs)
+	for i := range pairs {
+		// A pod reaches itself over localhost whatever the policies say.
+		if !pairs[i].SelfTraffic {
+			pairs[i].Result = ResultUndetermined
+		}
+	}
+	reason := describeMissing(missing[0])
+	switch alone {
+	case ResultReachable:
+		return reason + "; the policies varco evaluated allow it"
+	case ResultNotReachable:
+		return reason + "; the policies varco evaluated block it"
+	case ResultPartial:
+		return reason + "; the policies varco evaluated allow it for some pods only"
+	case ResultUndetermined:
+	}
+
+	return reason
+}
+
 // summarize writes the verdict's one-sentence summary.
 func summarize(v Verdict, dstGroups []PodGroup, reason string) string {
 	src, dst := targetName(v.Query.Source), targetName(v.Query.Destination)
@@ -339,6 +370,11 @@ func undeterminedReason(v Verdict, reason string) string {
 
 func describeMissing(m Missing) string {
 	switch {
+	case m.Namespace == "" && m.Name == "" && m.Kind != kindNamespace:
+		return fmt.Sprintf("the %s objects could not be read", m.Kind)
+	case m.Kind == kindAdminNetworkPolicy || m.Kind == kindBaselineAdminNetworkPolicy:
+		return fmt.Sprintf("%s %s uses the earlier policy.networking.k8s.io/v1alpha1 API, which this release does not"+
+			" evaluate", m.Kind, m.Name)
 	case m.Kind == kindClusterNetworkPolicy && m.Field == "spec.priority":
 		return fmt.Sprintf("ClusterNetworkPolicy %s shares its tier and priority with a policy that acts differently"+
 			" on this traffic", m.Name)

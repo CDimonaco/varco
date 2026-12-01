@@ -35,7 +35,13 @@ type Snapshot struct {
 	Unsupported []UnsupportedPolicy
 	// ClusterPolicies holds every ClusterNetworkPolicy of the cluster. Objects read as
 	// policy.networking.k8s.io/v1alpha2 have the same schema and are decoded into these types.
+	// A forbidden list is a [Gap] with Kind "ClusterNetworkPolicy" and no namespace, and an
+	// [UnsupportedPolicy] with no namespace names a ClusterNetworkPolicy.
 	ClusterPolicies []npav1beta1.ClusterNetworkPolicy
+	// LegacyAdminPolicies lists, as "kind/name", the AdminNetworkPolicy and
+	// BaselineAdminNetworkPolicy objects of the earlier policy.networking.k8s.io/v1alpha1 API.
+	// varco does not evaluate them, so they make every verdict undetermined.
+	LegacyAdminPolicies []string
 
 	// selectors caches compiled label selectors during one Evaluate call.
 	selectors *selectorCache
@@ -64,7 +70,8 @@ type Gap struct {
 	Name string
 }
 
-// UnsupportedPolicy is a NetworkPolicy with a field this release does not know.
+// UnsupportedPolicy is a policy with a field this release does not know: a NetworkPolicy, or a
+// ClusterNetworkPolicy when Namespace is empty.
 type UnsupportedPolicy struct {
 	Namespace string
 	Name      string
