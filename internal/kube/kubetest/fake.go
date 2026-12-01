@@ -14,8 +14,11 @@ import (
 
 // Cluster is the fake cluster behind the runner. Objects are grouped by kubectl resource name
 // ("pods", "networkpolicies", "deployments", ...) and namespace; cluster-scoped objects such as
-// namespaces use the empty namespace. Each object is anything encoding/json can marshal, so a
-// test can also give raw JSON to simulate fields the typed structs do not know.
+// namespaces use the empty namespace. A version-qualified resource of the policy.networking.k8s.io
+// group, such as "clusternetworkpolicies.v1beta1.policy.networking.k8s.io", is served only when it
+// has an entry in Objects, as on a cluster where the Network Policy API is installed. Each object
+// is anything encoding/json can marshal, so a test can also give raw JSON to simulate fields the
+// typed structs do not know.
 type Cluster struct {
 	Context   string
 	Cluster   string
@@ -117,7 +120,12 @@ func (c *Cluster) get(args []string) ([]byte, []byte, error) {
 		)), errors.New("exit status 1")
 	}
 
-	objects := c.Objects[resource][namespace]
+	byNamespace, served := c.Objects[resource]
+	if !served && strings.HasSuffix(resource, ".policy.networking.k8s.io") {
+		return nil, []byte(fmt.Sprintf("error: the server doesn't have a resource type %q", resource)),
+			errors.New("exit status 1")
+	}
+	objects := byNamespace[namespace]
 	if len(positional) == 1 {
 		return marshal(map[string]any{"kind": "List", "apiVersion": "v1", "items": orEmpty(objects)})
 	}
