@@ -17,8 +17,11 @@ import (
 // and the networking.k8s.io/v1 API reference. Comments marked "varco:" are decisions this
 // project takes where upstream says nothing.
 
-// kindNetworkPolicy is the object kind named in Gaps and Missing entries about policies.
-const kindNetworkPolicy = "NetworkPolicy"
+// Object kinds named in Gaps and Missing entries.
+const (
+	kindNetworkPolicy = "NetworkPolicy"
+	kindNamespace     = "Namespace"
+)
 
 // outcome is the result of matching one rule part (a peer, a port) against a connection.
 type outcome int
@@ -29,12 +32,9 @@ const (
 	unknown
 )
 
-// evaluateSide decides one direction for one pod group: the egress of self (the source) towards
-// other, or the ingress of self (the destination) from other. dst is always the destination
-// group, whose container ports resolve named ports in both directions, and port is the port on
-// the destination pods. With a nil port the side collects in Ports what its allowing rules allow;
-// the caller fills in the ports of a side that is not isolated.
-func evaluateSide(snap Snapshot, dir Direction, self, other, dst PodGroup, port *Port) SideVerdict {
+// evaluateNetworkPolicies decides one direction for one pod group with NetworkPolicies alone, as
+// evaluateSide describes; the side ends up not isolated when no NetworkPolicy selects the group.
+func evaluateNetworkPolicies(snap Snapshot, dir Direction, self, other, dst PodGroup, port *Port) SideVerdict {
 	side := SideVerdict{Direction: dir}
 
 	// An address outside the cluster has no NetworkPolicy of its own.
@@ -481,7 +481,7 @@ func matchNamespace(snap Snapshot, sel *metav1.LabelSelector, name, ref, path st
 		return noMatch, nil
 	}
 
-	return unknown, []Missing{{Kind: "Namespace", Name: name}}
+	return unknown, []Missing{{Kind: kindNamespace, Name: name}}
 }
 
 // nameRequirements keeps only the parts of sel about kubernetes.io/metadata.name.

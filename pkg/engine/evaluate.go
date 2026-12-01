@@ -232,6 +232,17 @@ func summarize(v Verdict, dstGroups []PodGroup, reason string) string {
 				return fmt.Sprintf("%s cannot reach %s %s: egress and ingress allow no port in common", src, dst, onAny)
 			}
 
+			if len(side.Denying) > 0 {
+				var names []string
+				for _, r := range side.Denying {
+					names = append(names, r.Policy)
+				}
+
+				return fmt.Sprintf("%s cannot reach %s %s: %s denied by %s policy %s", src, dst, onAny,
+					strings.ToLower(string(side.Direction)), strings.ToLower(string(side.Layer)),
+					strings.Join(slices.Compact(names), ", "))
+			}
+
 			return fmt.Sprintf("%s cannot reach %s %s: %s blocked by %s",
 				src, dst, onAny, strings.ToLower(string(side.Direction)), strings.Join(side.Selecting, ", "))
 		}
@@ -328,9 +339,17 @@ func undeterminedReason(v Verdict, reason string) string {
 
 func describeMissing(m Missing) string {
 	switch {
+	case m.Kind == kindClusterNetworkPolicy && m.Field == "spec.priority":
+		return fmt.Sprintf("ClusterNetworkPolicy %s shares its tier and priority with a policy that acts differently"+
+			" on this traffic", m.Name)
+	case m.Kind == kindClusterNetworkPolicy && m.Field == "":
+		return fmt.Sprintf("ClusterNetworkPolicy %s applies, and ports through ClusterNetworkPolicies are evaluated"+
+			" only for a query with a port", m.Name)
+	case m.Kind == kindClusterNetworkPolicy:
+		return fmt.Sprintf("ClusterNetworkPolicy %s uses %s, which this release cannot evaluate", m.Name, m.Field)
 	case m.Field != "":
 		return fmt.Sprintf("%s %s/%s uses %s, which this release cannot evaluate", m.Kind, m.Namespace, m.Name, m.Field)
-	case m.Kind == "Namespace":
+	case m.Kind == kindNamespace:
 		return fmt.Sprintf("the labels of namespace %s could not be read", m.Name)
 	default:
 		return fmt.Sprintf("the %s objects in namespace %s could not be read", m.Kind, m.Namespace)
@@ -380,15 +399,8 @@ func normalize(v *Verdict) {
 func normalizeSide(s *SideVerdict) {
 	slices.Sort(s.Selecting)
 	s.Selecting = slices.Compact(s.Selecting)
-	slices.SortFunc(s.Allowing, func(a, b RuleRef) int {
-		return cmp.Or(
-			cmp.Compare(a.Policy, b.Policy),
-			cmp.Compare(a.Direction, b.Direction),
-			cmp.Compare(a.Rule, b.Rule),
-			compareIndex(a.Peer, b.Peer),
-			compareIndex(a.Port, b.Port),
-		)
-	})
+	slices.SortFunc(s.Allowing, compareRuleRefs)
+	slices.SortFunc(s.Denying, compareRuleRefs)
 	slices.SortFunc(s.Missing, func(a, b Missing) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Kind, b.Kind),
 			cmp.Compare(a.Name, b.Name), cmp.Compare(a.Field, b.Field))
@@ -396,6 +408,16 @@ func normalizeSide(s *SideVerdict) {
 	s.Missing = slices.Compact(s.Missing)
 	slices.Sort(s.Warnings)
 	s.Warnings = slices.Compact(s.Warnings)
+}
+
+func compareRuleRefs(a, b RuleRef) int {
+	return cmp.Or(
+		cmp.Compare(a.Policy, b.Policy),
+		cmp.Compare(a.Direction, b.Direction),
+		cmp.Compare(a.Rule, b.Rule),
+		compareIndex(a.Peer, b.Peer),
+		compareIndex(a.Port, b.Port),
+	)
 }
 
 // compareIndex orders a nil index (empty list) before any index.
