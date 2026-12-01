@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
@@ -353,6 +354,19 @@ func (s *TiersSuite) TestUndecidableRules() {
 		s.Equal("frontend to backend on 8080/TCP is undetermined: ClusterNetworkPolicy nodes uses "+
 			"spec.egress[0].to[0].nodes, which this release cannot evaluate", verdict.Summary)
 	})
+	s.Run("an unsupported policy", func() {
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
+			ingressOf(cnp("newer", npav1beta1.AdminTier, 10, "shop"), fromWeb("", deny)),
+		}
+		snap.Unsupported = []engine.UnsupportedPolicy{{Name: "newer", Field: "spec.ingress[0].newField"}}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "newer", Field: "spec.ingress[0].newField"}},
+			verdict.Pairs[0].Ingress.Missing)
+	})
 	s.Run("an unknown tier", func() {
 		snap := twoNamespaces()
 		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
@@ -379,6 +393,52 @@ func (s *TiersSuite) TestUndecidableRules() {
 		s.Equal(engine.ResultUndetermined, verdict.Result)
 		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "deny-web"}}, verdict.Pairs[0].Ingress.Missing)
 		s.True(verdict.Pairs[0].Ingress.Ports.IsEmpty())
+	})
+}
+
+func (s *TiersSuite) TestIncompleteClusterPolicies() {
+	allowWeb := withIngress(netpol("shop", "allow-web", nil), fromPeers(nsPeer(map[string]string{nameLabel: "web"})))
+
+	s.Run("a forbidden ClusterNetworkPolicy list keeps the NetworkPolicy answer", func() {
+		snap := twoNamespaces(allowWeb)
+		snap.Gaps = []engine.Gap{{Kind: "ClusterNetworkPolicy"}}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal(engine.ResultUndetermined, verdict.Pairs[0].Result)
+		ingress := verdict.Pairs[0].Ingress
+		s.Equal(engine.SideAllowed, ingress.State)
+		s.Equal(engine.LayerNetworkPolicy, ingress.Layer)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy"}}, ingress.Missing)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy"}}, verdict.Pairs[0].Egress.Missing)
+		s.Equal("frontend to backend on 8080/TCP is undetermined: the ClusterNetworkPolicy objects could not be read;"+
+			" the policies varco evaluated allow it", verdict.Summary)
+	})
+	s.Run("earlier admin policies are named", func() {
+		snap := twoNamespaces(allowWeb)
+		snap.LegacyAdminPolicies = []string{"AdminNetworkPolicy/old-guard"}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		ingress := verdict.Pairs[0].Ingress
+		s.Equal(engine.SideAllowed, ingress.State)
+		s.Equal([]engine.Missing{{Kind: "AdminNetworkPolicy", Name: "old-guard"}}, ingress.Missing)
+		s.Equal("frontend to backend on 8080/TCP is undetermined: AdminNetworkPolicy old-guard uses the earlier"+
+			" policy.networking.k8s.io/v1alpha1 API, which this release does not evaluate;"+
+			" the policies varco evaluated allow it", verdict.Summary)
+	})
+	s.Run("a forbidden list of earlier admin policies", func() {
+		snap := twoNamespaces(withIngress(netpol("shop", "deny-all", nil)))
+		snap.Gaps = []engine.Gap{{Kind: "BaselineAdminNetworkPolicy"}}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal(engine.SideBlocked, verdict.Pairs[0].Ingress.State)
+		s.Contains(verdict.Summary, "the BaselineAdminNetworkPolicy objects could not be read;"+
+			" the policies varco evaluated block it")
 	})
 }
 
@@ -590,5 +650,89 @@ func (s *TiersSuite) TestWalkEdges() {
 		s.Equal("frontend to backend on any port is undetermined: ClusterNetworkPolicy deny-web applies, and ports"+
 			" through ClusterNetworkPolicies are evaluated only for a query with a port", verdict.Summary)
 		s.Len(verdict.Pairs[0].Ingress.Warnings, 1)
+	})
+}
+
+func (s *TiersSuite) TestIncompleteEdges() {
+	gap := []engine.Gap{{Kind: "ClusterNetworkPolicy"}}
+
+	s.Run("a pod still reaches itself", func() {
+		snap := twoNamespaces()
+		snap.Gaps = gap
+
+		verdict, err := engine.Evaluate(snap, engine.Query{
+			Source: podTarget("shop", "backend"), Destination: podTarget("shop", "backend"), Port: tcp(8080),
+		})
+
+		s.Require().NoError(err)
+		s.Equal(engine.ResultReachable, verdict.Pairs[0].Result)
+	})
+	s.Run("a partial answer of the evaluated policies", func() {
+		snap := twoNamespaces(withIngress(netpol("shop", "v1-only", map[string]string{"app": "backend", "v": "2"})))
+		snap.Pods = append(snap.Pods[:1],
+			runningPod("shop", "backend-1", "10.0.2.1", map[string]string{"app": "backend", "v": "1"}),
+			runningPod("shop", "backend-2", "10.0.2.2", map[string]string{"app": "backend", "v": "2"}),
+		)
+		snap.Workloads = []engine.Workload{deployment("shop", "backend", map[string]string{"app": "backend"})}
+		snap.Gaps = gap
+
+		verdict, err := engine.Evaluate(snap, engine.Query{
+			Source: podTarget("web", "frontend"), Destination: engine.Target{
+				Kind: engine.KindDeployment, Namespace: "shop", Name: "backend",
+			}, Port: tcp(8080),
+		})
+
+		s.Require().NoError(err)
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.True(strings.HasSuffix(verdict.Summary, "; the policies varco evaluated allow it for some pods only"),
+			verdict.Summary)
+	})
+	s.Run("earlier baseline policies are named", func() {
+		snap := twoNamespaces()
+		snap.LegacyAdminPolicies = []string{"BaselineAdminNetworkPolicy/default"}
+
+		s.Contains(s.evaluate(snap).Summary, "BaselineAdminNetworkPolicy default uses the earlier")
+	})
+	s.Run("a NetworkPolicy listed as unsupported does not touch a ClusterNetworkPolicy", func() {
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
+			ingressOf(cnp("deny-web", npav1beta1.AdminTier, 10, "shop"), fromWeb("", deny)),
+		}
+		snap.Unsupported = []engine.UnsupportedPolicy{{Namespace: "shop", Name: "deny-web", Field: "spec.x"}}
+
+		s.Equal(engine.ResultNotReachable, s.evaluate(snap).Result)
+	})
+	s.Run("an unsupported field outside the rules applies to every side", func() {
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{cnp("newer", npav1beta1.AdminTier, 10, "elsewhere")}
+		snap.Unsupported = []engine.UnsupportedPolicy{{Name: "newer", Field: "spec.newRules"}}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "newer", Field: "spec.newRules"}},
+			verdict.Pairs[0].Egress.Missing)
+	})
+	s.Run("an unsupported field inside ingress rules concerns the ingress side only", func() {
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{cnp("newer", npav1beta1.AdminTier, 10, "shop")}
+		snap.Unsupported = []engine.UnsupportedPolicy{{Name: "newer", Field: "spec.ingress[0].newPeer"}}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.SideUnknown, verdict.Pairs[0].Ingress.State)
+		s.Equal(engine.SideNotIsolated, verdict.Pairs[0].Egress.State)
+	})
+	s.Run("a side outside the cluster misses nothing", func() {
+		snap := twoNamespaces()
+		snap.Gaps = gap
+
+		verdict, err := engine.Evaluate(snap, engine.Query{
+			Source: podTarget("web", "frontend"), Destination: externalTarget("8.8.8.8/32"), Port: tcp(53),
+		})
+
+		s.Require().NoError(err)
+		s.Equal(engine.SideOutsideCluster, verdict.Pairs[0].Ingress.State)
+		s.Empty(verdict.Pairs[0].Ingress.Missing)
 	})
 }
