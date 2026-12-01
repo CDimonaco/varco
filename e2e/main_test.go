@@ -191,9 +191,12 @@ func (s *Suite) varcoRun(args ...string) (int, string) {
 // readerRequest is one audited request of the reader.
 type readerRequest struct {
 	Verb      string
+	APIGroup  string
 	Resource  string
 	Namespace string
 	Name      string
+	// RequestURI is set for every request; a discovery request has no resource.
+	RequestURI string
 }
 
 // auditLines reads the audit log of the control plane, one JSON event per line.
@@ -216,11 +219,13 @@ func (s *Suite) readerRequestsSince(mark int) []readerRequest {
 	var requests []readerRequest
 	for _, line := range s.auditLines()[mark:] {
 		var event struct {
-			Verb string `json:"verb"`
-			User struct {
+			Verb       string `json:"verb"`
+			RequestURI string `json:"requestURI"`
+			User       struct {
 				Username string `json:"username"`
 			} `json:"user"`
 			ObjectRef struct {
+				APIGroup  string `json:"apiGroup"`
 				Resource  string `json:"resource"`
 				Namespace string `json:"namespace"`
 				Name      string `json:"name"`
@@ -229,8 +234,8 @@ func (s *Suite) readerRequestsSince(mark int) []readerRequest {
 		s.Require().NoError(json.Unmarshal([]byte(line), &event))
 		if event.User.Username == readerUser {
 			requests = append(requests, readerRequest{
-				Verb: event.Verb, Resource: event.ObjectRef.Resource,
-				Namespace: event.ObjectRef.Namespace, Name: event.ObjectRef.Name,
+				Verb: event.Verb, APIGroup: event.ObjectRef.APIGroup, Resource: event.ObjectRef.Resource,
+				Namespace: event.ObjectRef.Namespace, Name: event.ObjectRef.Name, RequestURI: event.RequestURI,
 			})
 		}
 	}
@@ -240,18 +245,40 @@ func (s *Suite) readerRequestsSince(mark int) []readerRequest {
 
 // assertOnlyReads checks what varco asked the API server for, between mark and now: something
 // (so the check cannot pass on an empty log), only get and list, and only in namespaces (or the
-// Namespace objects of namespaces). This is the read-only promise checked on the real API server.
+// Namespace objects of namespaces), apart from the lists of cluster-scoped policies and the API
+// discovery kubectl does to resolve their resource names. This is the read-only promise checked
+// on the real API server.
 func (s *Suite) assertOnlyReads(mark int, namespaces ...string) {
+	// The cluster-scoped policies of the Network Policy API, the only objects varco lists outside
+	// the query namespaces.
+	clusterPolicyResources := []string{"clusternetworkpolicies", "adminnetworkpolicies", "baselineadminnetworkpolicies"}
 	requests := s.readerRequestsSince(mark)
 	s.NotEmpty(requests, "no request of the reader was audited: varco ran as someone else, or the audit log is off")
 	for _, r := range requests {
 		s.Contains([]string{"get", "list"}, r.Verb, "reader request %+v", r)
+		switch {
+		case r.Resource == "" && r.Verb == "get" && isDiscovery(r.RequestURI):
+			continue
+		case r.APIGroup == "policy.networking.k8s.io" && slices.Contains(clusterPolicyResources, r.Resource):
+			s.Equal("list", r.Verb, "reader request %+v", r)
+			s.Empty(r.Name, "reader request %+v", r)
+
+			continue
+		}
 		if r.Resource == "namespaces" {
 			s.Contains(namespaces, r.Name, "reader read a Namespace outside the query: %+v", r)
 		} else {
 			s.Contains(namespaces, r.Namespace, "reader read outside the query namespaces: %+v", r)
 		}
 	}
+}
+
+// isDiscovery reports whether uri is an API discovery request: /api or /apis, or a group or
+// group version under /apis, with an optional query.
+func isDiscovery(uri string) bool {
+	path, _, _ := strings.Cut(uri, "?")
+
+	return path == "/api" || path == "/apis" || strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/apis/")
 }
 
 // TestReaderHasNoOtherPermission checks the identity itself, as the admin impersonating the
