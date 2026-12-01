@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"text/template"
@@ -125,9 +128,13 @@ func addObject(snap *engine.Snapshot, doc []byte) error {
 			Selector: sts.Spec.Selector, Template: sts.Spec.Template,
 		})
 		for r := range *sts.Spec.Replicas {
+			// The StatefulSet controller adds these labels to each pod it creates.
+			name := fmt.Sprintf("%s-%d", sts.Name, r)
+			labels := maps.Clone(sts.Spec.Template.Labels)
+			labels["statefulset.kubernetes.io/pod-name"] = name
+			labels["apps.kubernetes.io/pod-index"] = strconv.Itoa(int(r))
 			snap.Pods = append(snap.Pods, corev1.Pod{
-				Namespace: sts.Namespace, Name: fmt.Sprintf("%s-%d", sts.Name, r),
-				Labels: sts.Spec.Template.Labels, Spec: sts.Spec.Template.Spec,
+				Namespace: sts.Namespace, Name: name, Labels: labels, Spec: sts.Spec.Template.Spec,
 				Status: corev1.PodStatus{
 					Phase: corev1.PodRunning, PodIP: fmt.Sprintf("10.244.%d.%d", len(snap.Namespaces), 10+r),
 				},
@@ -159,6 +166,89 @@ func runProbes(s *suite.Suite, snap engine.Snapshot, name string, probes []probe
 	}
 }
 
+// conformanceTest is one upstream test: the fixtures it applies and its steps, in order.
+type conformanceTest struct {
+	name     string
+	fixtures []string
+	steps    []conformanceStep
+}
+
+// conformanceStep is one upstream t.Run: an optional change to the cluster, then probes.
+type conformanceStep struct {
+	name   string
+	mutate func(snap *engine.Snapshot)
+	probes []probe
+}
+
+// mutateCNP applies an upstream PatchClusterNetworkPolicy to the snapshot.
+func mutateCNP(snap *engine.Snapshot, name string, mutate func(*npav1beta1.ClusterNetworkPolicy)) {
+	for i := range snap.ClusterPolicies {
+		if snap.ClusterPolicies[i].Name == name {
+			mutate(&snap.ClusterPolicies[i])
+
+			return
+		}
+	}
+	panic("no ClusterNetworkPolicy " + name)
+}
+
+// setNamespaceLabels applies an upstream PatchNamespace that replaces the labels.
+func setNamespaceLabels(snap *engine.Snapshot, name string, labels map[string]string) {
+	for i := range snap.Namespaces {
+		if snap.Namespaces[i].Name == name {
+			snap.Namespaces[i].Labels = labels
+		}
+	}
+}
+
+// deleteNetworkPolicy applies an upstream Delete of a NetworkPolicy.
+func deleteNetworkPolicy(snap *engine.Snapshot, namespace, name string) {
+	snap.Policies = slices.DeleteFunc(snap.Policies, func(p networkingv1.NetworkPolicy) bool {
+		return p.Namespace == namespace && p.Name == name
+	})
+}
+
+// setRoleLabel applies the upstream SetPodLabel of the conformance-role label, or RemovePodLabel
+// when value is empty.
+func setRoleLabel(snap *engine.Snapshot, ref, value string) {
+	const key = "conformance-role"
+	ns, name, _ := strings.Cut(ref, "/")
+	for i := range snap.Pods {
+		if snap.Pods[i].Namespace == ns && snap.Pods[i].Name == name {
+			if value == "" {
+				delete(snap.Pods[i].Labels, key)
+			} else {
+				snap.Pods[i].Labels[key] = value
+			}
+		}
+	}
+}
+
+// conformancePodIP returns the IP the loader gave the pod "namespace/name".
+func conformancePodIP(snap *engine.Snapshot, ref string) string {
+	ns, name, _ := strings.Cut(ref, "/")
+	for _, p := range snap.Pods {
+		if p.Namespace == ns && p.Name == name {
+			return p.Status.PodIP
+		}
+	}
+	panic("no pod " + ref)
+}
+
+// runConformance runs every step of each test on its own snapshot.
+func runConformance(s *suite.Suite, tests []conformanceTest) {
+	for _, t := range tests {
+		snap, err := loadConformance(t.fixtures...)
+		s.Require().NoError(err, t.name)
+		for _, step := range t.steps {
+			if step.mutate != nil {
+				step.mutate(&snap)
+			}
+			runProbes(s, snap, t.name+": "+step.name, step.probes)
+		}
+	}
+}
+
 type ConformanceSuite struct {
 	suite.Suite
 }
@@ -180,6 +270,10 @@ func (s *ConformanceSuite) TestEveryFixtureDecodes() {
 			s.NotEmpty(snap.ClusterPolicies, rel)
 		}
 	}
+}
+
+func (s *ConformanceSuite) TestAdminTier() {
+	runConformance(&s.Suite, conformanceAdminTier())
 }
 
 func (s *ConformanceSuite) TestBaseManifestsWithoutPolicies() {
