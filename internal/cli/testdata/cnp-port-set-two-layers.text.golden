@@ -1,0 +1,17 @@
+exit: 1
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/deployment/backend on any port
+
+Result: NOT REACHABLE
+frontend cannot reach backend on any port: ingress denied by admin policy no-http and blocked by shop/allow-frontend
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  denied by admin policy no-http ingress[0]
+              blocked: no rule of shop/allow-frontend allows the other ports
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr
