@@ -79,7 +79,7 @@ Each side has `direction`, `state`, and:
 
 On clusters with the Network Policy API, a side that a ClusterNetworkPolicy selects, or whose cluster policies could not all be read, also has:
 
-- `layer`: the layer that decided the side, `Admin`, `NetworkPolicy`, `Baseline` or `Default` (nothing decided, so Kubernetes allows), and empty when the side could not be decided. Layers run in that order; a policy in `selecting` or `clusterSelecting` whose layer comes after `layer` was not consulted. A ClusterNetworkPolicy of the deciding tier that is not among the rules may have been evaluated without matching or skipped after the decision or a Pass.
+- `layer`: the layer that decided the side, `Admin`, `NetworkPolicy`, `Baseline` or `Default` (nothing decided, so Kubernetes allows), and empty when the side could not be decided. Without `--port` each port may be decided by a different layer: `layer` is the last one any port reached, and `allowing`, `denying` and `passed` hold the rules of every port. Layers run in that order; a policy in `selecting` or `clusterSelecting` whose layer comes after `layer` was not consulted. A ClusterNetworkPolicy of the deciding tier that is not among the rules may have been evaluated without matching or skipped after the decision or a Pass.
 - `clusterSelecting`: the ClusterNetworkPolicies whose subject selects the group and that have rules for the direction, as `{"name", "layer"}`, in evaluation order.
 - `denying`: the ClusterNetworkPolicy Deny rules that decided the side.
 - `passed`: the Pass rules met before the deciding layer, in evaluation order.
@@ -90,7 +90,6 @@ In `missing`, the cluster-scoped kinds `ClusterNetworkPolicy`, `AdminNetworkPoli
 
 - without `name`, the list of that kind could not be read;
 - an `AdminNetworkPolicy` or `BaselineAdminNetworkPolicy` with a `name` is an object of the earlier API, which varco does not evaluate;
-- a `ClusterNetworkPolicy` with a `name` and no `field` applies to a query without port, which varco evaluates only with a port;
 - `field` `spec.priority` marks a ClusterNetworkPolicy that shares its tier and priority with one acting differently on the same traffic.
 
 When the ClusterNetworkPolicies or the earlier AdminNetworkPolicies could not all be read, or the earlier ones exist, each side keeps the state the evaluated layers give, with the reason in `missing`, and every pair is `Undetermined`: a policy varco could not evaluate may override any side. On such a side `missing` is not empty although its state is not `Unknown`.

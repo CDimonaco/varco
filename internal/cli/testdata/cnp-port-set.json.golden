@@ -1,4 +1,4 @@
-exit: 3
+exit: 1
 --- stdout
 {
   "formatVersion": 1,
@@ -19,8 +19,8 @@ exit: 3
     }
   },
   "verdict": {
-    "result": "Undetermined",
-    "summary": "frontend to backend on any port is undetermined: ClusterNetworkPolicy deny-shop applies, and ports through ClusterNetworkPolicies are evaluated only for a query with a port",
+    "result": "NotReachable",
+    "summary": "frontend cannot reach backend on any port: ingress denied by admin policy deny-shop",
     "groups": [
       {
         "id": "source:shop/frontend-1",
@@ -71,7 +71,7 @@ exit: 3
       {
         "source": "source:shop/frontend-1",
         "destination": "destination:shop/backend-1",
-        "result": "Undetermined",
+        "result": "NotReachable",
         "selfTraffic": false,
         "egress": {
           "direction": "Egress",
@@ -103,8 +103,8 @@ exit: 3
         },
         "ingress": {
           "direction": "Ingress",
-          "state": "Unknown",
-          "layer": "",
+          "state": "Blocked",
+          "layer": "Admin",
           "selecting": [
             "shop/allow-frontend"
           ],
@@ -114,31 +114,26 @@ exit: 3
               "layer": "Admin"
             }
           ],
-          "allowing": [
+          "allowing": [],
+          "denying": [
             {
-              "layer": "NetworkPolicy",
-              "policy": "shop/allow-frontend",
+              "layer": "Admin",
+              "policy": "deny-shop",
               "direction": "Ingress",
               "rule": 0,
+              "action": "Deny",
               "peer": 0
             }
           ],
-          "missing": [
-            {
-              "namespace": "",
-              "kind": "ClusterNetworkPolicy",
-              "name": "deny-shop"
-            }
-          ],
-          "warnings": [
-            "ClusterNetworkPolicy deny-shop applies to destination:shop/backend-1; ask with a port to evaluate it"
-          ]
-        }
+          "ports": {},
+          "missing": [],
+          "warnings": []
+        },
+        "ports": {}
       }
     ],
     "excluded": [],
     "warnings": [
-      "ClusterNetworkPolicy deny-shop applies to destination:shop/backend-1; ask with a port to evaluate it",
       "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
     ]
   }
