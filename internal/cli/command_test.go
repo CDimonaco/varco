@@ -19,6 +19,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 
 	"github.com/CDimonaco/varco/internal/cli"
 	"github.com/CDimonaco/varco/internal/kube/kubetest"
@@ -95,6 +96,75 @@ func shop(policies ...networkingv1.NetworkPolicy) *kubetest.Cluster {
 					{Port: 80, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromString("http")},
 				}},
 			}}},
+		},
+	}
+}
+
+// cnpResource is the ClusterNetworkPolicy resource kubectl reads first.
+const cnpResource = "clusternetworkpolicies.v1beta1.policy.networking.k8s.io"
+
+// withCluster installs the Network Policy API on c with the given ClusterNetworkPolicies.
+func withCluster(c *kubetest.Cluster, policies ...npav1beta1.ClusterNetworkPolicy) *kubetest.Cluster {
+	items := make([]any, 0, len(policies))
+	for _, p := range policies {
+		items = append(items, p)
+	}
+	c.Objects[cnpResource] = map[string][]any{"": items}
+
+	return c
+}
+
+// adminIngress is an Admin tier ClusterNetworkPolicy on the backend pods with one ingress rule
+// for traffic from the frontend pods.
+func adminIngress(
+	name string,
+	priority int32,
+	rule string,
+	action npav1beta1.ClusterNetworkPolicyRuleAction,
+) npav1beta1.ClusterNetworkPolicy {
+	return npav1beta1.ClusterNetworkPolicy{
+		Name: name,
+		Spec: npav1beta1.ClusterNetworkPolicySpec{
+			Tier: npav1beta1.AdminTier, Priority: priority,
+			Subject: npav1beta1.ClusterNetworkPolicySubject{Pods: &npav1beta1.NamespacedPod{
+				PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "backend"}},
+			}},
+			Ingress: []npav1beta1.ClusterNetworkPolicyIngressRule{{
+				Name: rule, Action: action,
+				From: []npav1beta1.ClusterNetworkPolicyIngressPeer{{Pods: &npav1beta1.NamespacedPod{
+					PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "frontend"}},
+				}}},
+			}},
+		},
+	}
+}
+
+// adminEgress is an Admin tier ClusterNetworkPolicy on the frontend pods with one egress rule for
+// traffic to the backend pods, or to the nodes when nodes is set.
+func adminEgress(
+	name string,
+	priority int32,
+	rule string,
+	action npav1beta1.ClusterNetworkPolicyRuleAction,
+	nodes *metav1.LabelSelector,
+) npav1beta1.ClusterNetworkPolicy {
+	peer := npav1beta1.ClusterNetworkPolicyEgressPeer{Pods: &npav1beta1.NamespacedPod{
+		PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "backend"}},
+	}}
+	if nodes != nil {
+		peer = npav1beta1.ClusterNetworkPolicyEgressPeer{Nodes: nodes}
+	}
+
+	return npav1beta1.ClusterNetworkPolicy{
+		Name: name,
+		Spec: npav1beta1.ClusterNetworkPolicySpec{
+			Tier: npav1beta1.AdminTier, Priority: priority,
+			Subject: npav1beta1.ClusterNetworkPolicySubject{Pods: &npav1beta1.NamespacedPod{
+				PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "frontend"}},
+			}},
+			Egress: []npav1beta1.ClusterNetworkPolicyEgressRule{{
+				Name: rule, Action: action, To: []npav1beta1.ClusterNetworkPolicyEgressPeer{peer},
+			}},
 		},
 	}
 }
@@ -277,6 +347,94 @@ func goldenCases() []goldenCase {
 			"-f", "testdata/manifests/backend-canary.yaml"}, 3},
 		{"overlay-bad-without-policy", func() *kubetest.Cluster { return shop() },
 			append(slices.Clone(frontToService), "--without-policy", "nope"), 2},
+		// ClusterNetworkPolicy tiers, one port.
+		{"cnp-admin-deny", func() *kubetest.Cluster {
+			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "block-shop", "Deny"))
+		}, frontToService, 1},
+		{"cnp-admin-accept", func() *kubetest.Cluster {
+			return withCluster(shop(denyIngress()), adminIngress("allow-shop", 10, "", "Accept"))
+		}, frontToService, 0},
+		{"cnp-admin-pass", func() *kubetest.Cluster {
+			return withCluster(shop(allowFrontendOn8080()), adminIngress("hand-over", 10, "to-namespaces", "Pass"),
+				adminIngress("deny-shop", 20, "block-shop", "Deny"))
+		}, frontToService, 0},
+		{"cnp-same-priority", func() *kubetest.Cluster {
+			return withCluster(
+				shop(),
+				adminIngress("a-allow", 10, "", "Accept"),
+				adminIngress("b-deny", 10, "", "Deny"),
+			)
+		}, frontToService, 3},
+		{"cnp-baseline-deny", func() *kubetest.Cluster {
+			p := adminIngress("baseline-deny", 10, "", "Deny")
+			p.Spec.Tier = npav1beta1.BaselineTier
+
+			return withCluster(shop(), p)
+		}, frontToService, 1},
+		{"cnp-baseline-not-consulted", func() *kubetest.Cluster {
+			p := adminIngress("baseline-deny", 10, "", "Deny")
+			p.Spec.Tier = npav1beta1.BaselineTier
+
+			return withCluster(shop(allowFrontendOn8080()), p)
+		}, frontToService, 0},
+		{"cnp-unknown-tier", func() *kubetest.Cluster {
+			p := adminIngress("future", 10, "", "Deny")
+			p.Spec.Tier = "Emergency"
+
+			return withCluster(shop(), p)
+		}, frontToService, 3},
+		{"cnp-egress-admin-deny", func() *kubetest.Cluster {
+			return withCluster(shop(), adminEgress("no-backend", 10, "to-backend", "Deny", nil))
+		}, frontToService, 1},
+		{"cnp-baseline-accept", func() *kubetest.Cluster {
+			p := adminIngress("baseline-accept", 10, "", "Accept")
+			p.Spec.Tier = npav1beta1.BaselineTier
+
+			return withCluster(shop(), p)
+		}, frontToService, 0},
+		{"cnp-experimental-field", func() *kubetest.Cluster {
+			return withCluster(shop(), adminEgress("nodes", 10, "", "Deny", &metav1.LabelSelector{}))
+		}, frontToService, 3},
+		{"cnp-ports-undetermined", func() *kubetest.Cluster {
+			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "", "Deny"))
+		}, toBackendPorts, 3},
+		{"cnp-legacy-baseline", func() *kubetest.Cluster {
+			c := shop(allowFrontendOn8080())
+			c.Objects["baselineadminnetworkpolicies.v1alpha1.policy.networking.k8s.io"] = map[string][]any{
+				"": {json.RawMessage(`{"metadata": {"name": "default"}}`)},
+			}
+
+			return c
+		}, frontToService, 3},
+		{"cnp-admin-deny-baseline-selecting", func() *kubetest.Cluster {
+			p := adminIngress("baseline-accept", 10, "", "Accept")
+			p.Spec.Tier = npav1beta1.BaselineTier
+
+			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "", "Deny"), p)
+		}, frontToService, 1},
+		{"cnp-what-if", func() *kubetest.Cluster {
+			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "", "Deny"))
+		}, append(slices.Clone(frontToService), "--without-policy", "shop/allow-frontend"), 1},
+		{"cnp-fail-closed", func() *kubetest.Cluster {
+			p := adminIngress("newer-peer", 10, "", "Deny")
+			p.Spec.Ingress[0].From = []npav1beta1.ClusterNetworkPolicyIngressPeer{{}}
+
+			return withCluster(shop(), p)
+		}, frontToService, 1},
+		{"cnp-forbidden", func() *kubetest.Cluster {
+			c := withCluster(shop(allowFrontendOn8080()))
+			c.Forbidden = []string{cnpResource + " "}
+
+			return c
+		}, frontToService, 3},
+		{"cnp-legacy", func() *kubetest.Cluster {
+			c := shop(allowFrontendOn8080())
+			c.Objects["adminnetworkpolicies.v1alpha1.policy.networking.k8s.io"] = map[string][]any{
+				"": {json.RawMessage(`{"metadata": {"name": "old-guard"}}`)},
+			}
+
+			return c
+		}, frontToService, 3},
 		// One port.
 		{"open-cluster", func() *kubetest.Cluster { return shop() }, frontToService, 0},
 		{"allowed-by-ingress-rule", func() *kubetest.Cluster { return shop(allowFrontendOn8080()) }, frontToService, 0},

@@ -1,0 +1,146 @@
+exit: 3
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "frontend"
+    },
+    "destination": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "backend"
+    }
+  },
+  "verdict": {
+    "result": "Undetermined",
+    "summary": "frontend to backend on any port is undetermined: ClusterNetworkPolicy deny-shop applies, and ports through ClusterNetworkPolicies are evaluated only for a query with a port",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          },
+          {
+            "name": "frontend-2",
+            "ips": [
+              "10.0.0.2"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/frontend-1",
+        "destination": "destination:shop/backend-1",
+        "result": "Undetermined",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "ports": {
+            "SCTP": [
+              {
+                "from": 1,
+                "to": 65535
+              }
+            ],
+            "TCP": [
+              {
+                "from": 1,
+                "to": 65535
+              }
+            ],
+            "UDP": [
+              {
+                "from": 1,
+                "to": 65535
+              }
+            ]
+          },
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Unknown",
+          "layer": "",
+          "selecting": [
+            "shop/allow-frontend"
+          ],
+          "clusterSelecting": [
+            {
+              "name": "deny-shop",
+              "layer": "Admin"
+            }
+          ],
+          "allowing": [
+            {
+              "layer": "NetworkPolicy",
+              "policy": "shop/allow-frontend",
+              "direction": "Ingress",
+              "rule": 0,
+              "peer": 0
+            }
+          ],
+          "missing": [
+            {
+              "namespace": "",
+              "kind": "ClusterNetworkPolicy",
+              "name": "deny-shop"
+            }
+          ],
+          "warnings": [
+            "ClusterNetworkPolicy deny-shop applies to destination:shop/backend-1; ask with a port to evaluate it"
+          ]
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "ClusterNetworkPolicy deny-shop applies to destination:shop/backend-1; ask with a port to evaluate it",
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  }
+}
+--- stderr

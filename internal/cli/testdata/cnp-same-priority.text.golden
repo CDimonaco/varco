@@ -1,0 +1,20 @@
+exit: 3
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: UNDETERMINED
+frontend to backend on 80/TCP is undetermined: ClusterNetworkPolicy a-allow shares its tier and priority with a policy that acts differently on this traffic
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    UNDETERMINED
+    egress:   not isolated
+    ingress:  undetermined
+              selected by admin policy a-allow, admin policy b-deny
+              not evaluated: ClusterNetworkPolicy a-allow has the tier and priority of a policy that acts differently
+              not evaluated: ClusterNetworkPolicy b-deny has the tier and priority of a policy that acts differently
+
+Excluded: none
+Warning: ClusterNetworkPolicies a-allow, b-deny have the same tier and priority and act differently on this traffic; which one applies depends on the network plugin
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

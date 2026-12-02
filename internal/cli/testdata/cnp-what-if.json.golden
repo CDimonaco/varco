@@ -1,0 +1,223 @@
+exit: 1
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "frontend"
+    },
+    "destination": {
+      "kind": "Service",
+      "namespace": "shop",
+      "name": "backend"
+    },
+    "port": {
+      "number": 80,
+      "protocol": "TCP"
+    },
+    "podPort": {
+      "number": 8080,
+      "protocol": "TCP"
+    }
+  },
+  "before": {
+    "result": "NotReachable",
+    "summary": "frontend cannot reach backend on 80/TCP: ingress denied by admin policy deny-shop",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          },
+          {
+            "name": "frontend-2",
+            "ips": [
+              "10.0.0.2"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/frontend-1",
+        "destination": "destination:shop/backend-1",
+        "result": "NotReachable",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Blocked",
+          "layer": "Admin",
+          "selecting": [
+            "shop/allow-frontend"
+          ],
+          "clusterSelecting": [
+            {
+              "name": "deny-shop",
+              "layer": "Admin"
+            }
+          ],
+          "allowing": [],
+          "denying": [
+            {
+              "layer": "Admin",
+              "policy": "deny-shop",
+              "direction": "Ingress",
+              "rule": 0,
+              "action": "Deny",
+              "peer": 0
+            }
+          ],
+          "missing": [],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  },
+  "after": {
+    "result": "NotReachable",
+    "summary": "frontend cannot reach backend on 80/TCP: ingress denied by admin policy deny-shop",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          },
+          {
+            "name": "frontend-2",
+            "ips": [
+              "10.0.0.2"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/frontend-1",
+        "destination": "destination:shop/backend-1",
+        "result": "NotReachable",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Blocked",
+          "layer": "Admin",
+          "selecting": [],
+          "clusterSelecting": [
+            {
+              "name": "deny-shop",
+              "layer": "Admin"
+            }
+          ],
+          "allowing": [],
+          "denying": [
+            {
+              "layer": "Admin",
+              "policy": "deny-shop",
+              "direction": "Ingress",
+              "rule": 0,
+              "action": "Deny",
+              "peer": 0
+            }
+          ],
+          "missing": [],
+          "warnings": []
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  },
+  "changed": []
+}
+--- stderr

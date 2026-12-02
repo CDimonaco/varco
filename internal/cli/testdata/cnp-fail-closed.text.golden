@@ -1,0 +1,17 @@
+exit: 1
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: NOT REACHABLE
+frontend cannot reach backend on 80/TCP: ingress denied by admin policy newer-peer
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    NOT REACHABLE
+    egress:   not isolated
+    ingress:  denied by admin policy newer-peer ingress[0]
+
+Excluded: none
+Warning: ClusterNetworkPolicy newer-peer spec.ingress[0].from[0] has no field this release knows; the rule fails closed
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr
