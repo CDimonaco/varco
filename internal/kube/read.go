@@ -160,7 +160,8 @@ type read struct {
 	// not served, which must fail rather than look like an empty, open namespace.
 	object bool
 	// optional is true for the read of an API that may not be installed: a resource type the
-	// server does not serve then reads as nothing.
+	// server does not serve then reads as nothing. A NotFound on its list is settled by the API
+	// server's discovery (settleNotFound).
 	optional bool
 	// fallback is read instead when the server does not serve the resource type of args.
 	fallback []string
@@ -177,9 +178,14 @@ type read struct {
 // run runs the read, then its fallback and its probe when the server does not serve the resource
 // type.
 func (r read) run(ctx context.Context, run Runner, flags []string) ([]byte, error) {
+	// staleList is a NotFound on the list of an optional API: maybe not served, see settleNotFound.
+	staleList := func(err error) bool { return r.optional && !r.object && errors.Is(err, errNotFound) }
 	out, err := kubectl(ctx, run, flags, r.args...)
-	if errors.Is(err, errNotServed) && r.fallback != nil {
+	if (errors.Is(err, errNotServed) || staleList(err)) && r.fallback != nil {
 		out, err = kubectl(ctx, run, flags, r.fallback...)
+	}
+	if staleList(err) {
+		return nil, r.settleNotFound(ctx, run, flags, err)
 	}
 	if !errors.Is(err, errNotServed) || r.probe == nil {
 		return out, err
@@ -192,6 +198,59 @@ func (r read) run(ctx context.Context, run Runner, flags []string) ([]byte, erro
 	default:
 		return nil, errUnreadableVersion
 	}
+}
+
+// settleNotFound decides what a NotFound on the list of an optional API means. kubectl resolves
+// the resource through its discovery cache, which can still name a resource whose CRD was removed
+// or no longer serves that version; the API server then answers NotFound for the collection. A
+// raw request is not cached, so the API server's own discovery settles it: the resource is not
+// installed when no served version of its group lists it, installed in a version varco cannot
+// read when only other versions list it, and a failure (notFound) when a version varco reads
+// lists it, which no silent answer can explain.
+func (r read) settleNotFound(ctx context.Context, run Runner, flags []string, notFound error) error {
+	// Every read of an optional API names its resource as resource.version.group.
+	resource, qualified, _ := strings.Cut(r.args[1], ".")
+	version, group, _ := strings.Cut(qualified, ".")
+	readable := []string{version}
+	if r.fallback != nil {
+		_, qualified, _ = strings.Cut(r.fallback[1], ".")
+		fallbackVersion, _, _ := strings.Cut(qualified, ".")
+		readable = append(readable, fallbackVersion)
+	}
+	out, err := kubectl(ctx, run, flags, verbGet, "--raw", "/apis/"+group)
+	if errors.Is(err, errNotFound) {
+		return errNotServed
+	}
+	var apiGroup metav1.APIGroup
+	if err == nil {
+		err = json.Unmarshal(out, &apiGroup)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: discovery of %s: %w", ErrKubectl, group, err)
+	}
+	unreadable := false
+	for _, v := range apiGroup.Versions {
+		versionOut, versionErr := kubectl(ctx, run, flags, verbGet, "--raw", "/apis/"+v.GroupVersion)
+		var list metav1.APIResourceList
+		if versionErr == nil {
+			versionErr = json.Unmarshal(versionOut, &list)
+		}
+		if versionErr != nil {
+			return fmt.Errorf("%w: discovery of %s: %w", ErrKubectl, v.GroupVersion, versionErr)
+		}
+		if !slices.ContainsFunc(list.APIResources, func(a metav1.APIResource) bool { return a.Name == resource }) {
+			continue
+		}
+		if slices.Contains(readable, v.Version) {
+			return notFound
+		}
+		unreadable = true
+	}
+	if unreadable {
+		return errUnreadableVersion
+	}
+
+	return errNotServed
 }
 
 // Read builds the snapshot for a query between targets: the Namespace objects, pods and
