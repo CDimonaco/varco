@@ -121,5 +121,19 @@ Blocked: every other port and protocol
 The `Blocked:` line is left out when every port is reachable. A pair that is not reachable or
 undetermined keeps its result line, and an allowed side ends with the ports it allows.
 
+With ClusterNetworkPolicies each port may be decided by a different tier. An allowed side then
+also lists the rules that deny its other ports, `allowed by default` names the ports no rule
+decided, and a blocked side says when NetworkPolicies block the ports the deny rules left:
+
+```text
+    ingress:  allowed by default on 1025-65535/TCP, 1-65535/UDP, 1-65535/SCTP
+              denied by baseline policy low-closed ingress[0]
+```
+
+```text
+    ingress:  denied by admin policy no-http ingress[0]
+              blocked: no rule of shop/allow-frontend allows the other ports
+```
+
 With an overlay, two sections `Before` and `After`, and a `Changed` line per group pair whose
 result or ports differ, or `Changed: none`.

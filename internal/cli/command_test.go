@@ -169,6 +169,13 @@ func adminEgress(
 	}
 }
 
+// tcpOnly is a ClusterNetworkPolicy protocol list of the TCP ports from to to.
+func tcpOnly(from, to int32) []npav1beta1.ClusterNetworkPolicyProtocol {
+	return []npav1beta1.ClusterNetworkPolicyProtocol{{TCP: &npav1beta1.ClusterNetworkPolicyProtocolTCP{
+		DestinationPort: &npav1beta1.Port{Range: &npav1beta1.PortRange{Start: from, End: to}},
+	}}}
+}
+
 func policy(name string, selector map[string]string) networkingv1.NetworkPolicy {
 	return networkingv1.NetworkPolicy{
 		Namespace: "shop", Name: name,
@@ -398,6 +405,19 @@ func goldenCases() []goldenCase {
 		{"cnp-port-set", func() *kubetest.Cluster {
 			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "", "Deny"))
 		}, toBackendPorts, 1},
+		{"cnp-port-set-two-layers", func() *kubetest.Cluster {
+			p := adminIngress("no-http", 10, "", "Deny")
+			p.Spec.Ingress[0].Protocols = tcpOnly(8080, 8080)
+
+			return withCluster(shop(allowFrontendOn8080()), p)
+		}, toBackendPorts, 1},
+		{"cnp-port-set-baseline", func() *kubetest.Cluster {
+			p := adminIngress("low-closed", 10, "", "Deny")
+			p.Spec.Tier = npav1beta1.BaselineTier
+			p.Spec.Ingress[0].Protocols = tcpOnly(1, 1024)
+
+			return withCluster(shop(), p)
+		}, toBackendPorts, 0},
 		{"cnp-legacy-baseline", func() *kubetest.Cluster {
 			c := shop(allowFrontendOn8080())
 			c.Objects["baselineadminnetworkpolicies.v1alpha1.policy.networking.k8s.io"] = map[string][]any{
