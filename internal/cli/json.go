@@ -102,13 +102,20 @@ type jsonRange struct {
 }
 
 type jsonSide struct {
-	Direction string        `json:"direction"`
-	State     string        `json:"state"`
-	Selecting []string      `json:"selecting"`
-	Allowing  []jsonRuleRef `json:"allowing"`
-	Ports     jsonPortSet   `json:"ports,omitzero"`
-	Missing   []jsonMissing `json:"missing"`
-	Warnings  []string      `json:"warnings"`
+	Direction string `json:"direction"`
+	State     string `json:"state"`
+	// Layer and the cluster keys appear only on a side a ClusterNetworkPolicy selects or whose
+	// cluster policies could not all be read, so documents of clusters without the API are
+	// unchanged.
+	Layer            *string          `json:"layer,omitempty"`
+	Selecting        []string         `json:"selecting"`
+	ClusterSelecting []jsonClusterRef `json:"clusterSelecting,omitempty"`
+	Allowing         []jsonRuleRef    `json:"allowing"`
+	Denying          []jsonRuleRef    `json:"denying,omitempty"`
+	Passed           []jsonRuleRef    `json:"passed,omitempty"`
+	Ports            jsonPortSet      `json:"ports,omitzero"`
+	Missing          []jsonMissing    `json:"missing"`
+	Warnings         []string         `json:"warnings"`
 }
 
 type jsonRuleRef struct {
@@ -116,8 +123,15 @@ type jsonRuleRef struct {
 	Policy    string `json:"policy"`
 	Direction string `json:"direction"`
 	Rule      int    `json:"rule"`
+	Action    string `json:"action,omitempty"`
+	RuleName  string `json:"ruleName,omitempty"`
 	Peer      *int   `json:"peer,omitempty"`
 	Port      *int   `json:"port,omitempty"`
+}
+
+type jsonClusterRef struct {
+	Name  string `json:"name"`
+	Layer string `json:"layer"`
 }
 
 type jsonMissing struct {
@@ -296,23 +310,36 @@ func toJSONSide(s engine.SideVerdict) jsonSide {
 		Missing:  []jsonMissing{},
 		Warnings: nonNil(s.Warnings),
 	}
-	for _, r := range s.Allowing {
-		out.Allowing = append(out.Allowing, jsonRuleRef{
-			Layer: string(
-				r.Layer,
-			),
-			Policy:    r.Policy,
-			Direction: string(r.Direction),
-			Rule:      r.Rule,
-			Peer:      r.Peer,
-			Port:      r.Port,
-		})
+	out.Allowing = append(out.Allowing, toJSONRules(s.Allowing)...)
+	out.Denying = toJSONRules(s.Denying)
+	out.Passed = toJSONRules(s.Passed)
+	clusterAware := len(s.ClusterSelecting) > 0
+	for _, c := range s.ClusterSelecting {
+		out.ClusterSelecting = append(out.ClusterSelecting, jsonClusterRef{Name: c.Name, Layer: string(c.Layer)})
 	}
 	for _, m := range s.Missing {
 		out.Missing = append(
 			out.Missing,
 			jsonMissing{Namespace: m.Namespace, Kind: m.Kind, Name: m.Name, Field: m.Field},
 		)
+		clusterAware = clusterAware || m.Kind == kindClusterNetworkPolicy || m.Kind == kindAdminNetworkPolicy ||
+			m.Kind == kindBaselineAdminNetworkPolicy
+	}
+	if clusterAware {
+		layer := string(s.Layer)
+		out.Layer = &layer
+	}
+
+	return out
+}
+
+func toJSONRules(refs []engine.RuleRef) []jsonRuleRef {
+	var out []jsonRuleRef
+	for _, r := range refs {
+		out = append(out, jsonRuleRef{
+			Layer: string(r.Layer), Policy: r.Policy, Direction: string(r.Direction), Rule: r.Rule,
+			Action: string(r.Action), RuleName: r.RuleName, Peer: r.Peer, Port: r.Port,
+		})
 	}
 
 	return out

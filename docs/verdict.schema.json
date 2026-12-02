@@ -118,10 +118,12 @@
       "type": "object",
       "required": ["layer", "policy", "direction", "rule"],
       "properties": {
-        "layer": { "enum": ["NetworkPolicy"] },
-        "policy": { "type": "string", "description": "namespace/name" },
+        "layer": { "enum": ["Admin", "NetworkPolicy", "Baseline"] },
+        "policy": { "type": "string", "description": "namespace/name for a NetworkPolicy, name for a ClusterNetworkPolicy" },
         "direction": { "enum": ["Ingress", "Egress"] },
         "rule": { "type": "integer" },
+        "action": { "enum": ["Accept", "Deny", "Pass"], "description": "ClusterNetworkPolicy rules only" },
+        "ruleName": { "type": "string", "description": "Name of a ClusterNetworkPolicy rule, when it has one" },
         "peer": { "type": "integer" },
         "port": { "type": "integer" }
       }
@@ -132,8 +134,19 @@
       "properties": {
         "direction": { "enum": ["Ingress", "Egress"] },
         "state": { "enum": ["NotIsolated", "Allowed", "Blocked", "Unknown", "OutsideCluster"] },
+        "layer": { "enum": ["Admin", "NetworkPolicy", "Baseline", "Default", ""], "description": "Layer that decided the side; only on sides a ClusterNetworkPolicy selects or whose cluster policies could not all be read" },
         "selecting": { "type": "array", "items": { "type": "string" } },
+        "clusterSelecting": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "layer"],
+            "properties": { "name": { "type": "string" }, "layer": { "enum": ["Admin", "Baseline", ""] } }
+          }
+        },
         "allowing": { "type": "array", "items": { "$ref": "#/$defs/ruleRef" } },
+        "denying": { "type": "array", "items": { "$ref": "#/$defs/ruleRef" } },
+        "passed": { "type": "array", "items": { "$ref": "#/$defs/ruleRef" } },
         "ports": { "$ref": "#/$defs/portSet" },
         "missing": {
           "type": "array",
@@ -141,10 +154,10 @@
             "type": "object",
             "required": ["namespace", "kind"],
             "properties": {
-              "namespace": { "type": "string" },
-              "kind": { "type": "string" },
+              "namespace": { "type": "string", "description": "Empty for cluster-scoped kinds" },
+              "kind": { "type": "string", "description": "Namespace, NetworkPolicy, ClusterNetworkPolicy, AdminNetworkPolicy, BaselineAdminNetworkPolicy, or a target kind" },
               "name": { "type": "string" },
-              "field": { "type": "string", "description": "Unknown field path, for an unsupported NetworkPolicy" }
+              "field": { "type": "string", "description": "Unknown field path of an unsupported policy, a field this release cannot evaluate, or spec.priority for a same-priority conflict" }
             }
           }
         },

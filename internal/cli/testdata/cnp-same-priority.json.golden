@@ -1,0 +1,135 @@
+exit: 3
+--- stdout
+{
+  "formatVersion": 1,
+  "context": {
+    "name": "kind-dev",
+    "cluster": "kind-dev"
+  },
+  "query": {
+    "source": {
+      "kind": "Deployment",
+      "namespace": "shop",
+      "name": "frontend"
+    },
+    "destination": {
+      "kind": "Service",
+      "namespace": "shop",
+      "name": "backend"
+    },
+    "port": {
+      "number": 80,
+      "protocol": "TCP"
+    },
+    "podPort": {
+      "number": 8080,
+      "protocol": "TCP"
+    }
+  },
+  "verdict": {
+    "result": "Undetermined",
+    "summary": "frontend to backend on 80/TCP is undetermined: ClusterNetworkPolicy a-allow shares its tier and priority with a policy that acts differently on this traffic",
+    "groups": [
+      {
+        "id": "source:shop/frontend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "frontend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "frontend-1",
+            "ips": [
+              "10.0.0.1"
+            ]
+          },
+          {
+            "name": "frontend-2",
+            "ips": [
+              "10.0.0.2"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "destination:shop/backend-1",
+        "namespace": "shop",
+        "labels": {
+          "app": "backend"
+        },
+        "origin": "Running",
+        "pods": [
+          {
+            "name": "backend-1",
+            "ips": [
+              "10.0.0.11"
+            ]
+          },
+          {
+            "name": "backend-2",
+            "ips": [
+              "10.0.0.12"
+            ]
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "source": "source:shop/frontend-1",
+        "destination": "destination:shop/backend-1",
+        "result": "Undetermined",
+        "selfTraffic": false,
+        "egress": {
+          "direction": "Egress",
+          "state": "NotIsolated",
+          "selecting": [],
+          "allowing": [],
+          "missing": [],
+          "warnings": []
+        },
+        "ingress": {
+          "direction": "Ingress",
+          "state": "Unknown",
+          "layer": "",
+          "selecting": [],
+          "clusterSelecting": [
+            {
+              "name": "a-allow",
+              "layer": "Admin"
+            },
+            {
+              "name": "b-deny",
+              "layer": "Admin"
+            }
+          ],
+          "allowing": [],
+          "missing": [
+            {
+              "namespace": "",
+              "kind": "ClusterNetworkPolicy",
+              "name": "a-allow",
+              "field": "spec.priority"
+            },
+            {
+              "namespace": "",
+              "kind": "ClusterNetworkPolicy",
+              "name": "b-deny",
+              "field": "spec.priority"
+            }
+          ],
+          "warnings": [
+            "ClusterNetworkPolicies a-allow, b-deny have the same tier and priority and act differently on this traffic; which one applies depends on the network plugin"
+          ]
+        }
+      }
+    ],
+    "excluded": [],
+    "warnings": [
+      "ClusterNetworkPolicies a-allow, b-deny have the same tier and priority and act differently on this traffic; which one applies depends on the network plugin",
+      "verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin"
+    ]
+  }
+}
+--- stderr

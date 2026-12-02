@@ -1,0 +1,18 @@
+exit: 3
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: UNDETERMINED
+frontend to backend on 80/TCP is undetermined: ClusterNetworkPolicy future uses spec.tier, which this release cannot evaluate
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    UNDETERMINED
+    egress:   not isolated
+    ingress:  undetermined
+              selected by cluster policy future
+              not evaluated: ClusterNetworkPolicy future has a tier this release does not know
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

@@ -71,17 +71,37 @@ The same input always gives the same bytes. Groups, pairs, policies, rules, warn
 
 Each side has `direction`, `state`, and:
 
-- `selecting`: the policies that select the group for that direction, as `namespace/name`.
-- `allowing`: the rules that allow the connection, each with `layer` (`NetworkPolicy`), `policy`, `direction` and `rule`, plus `peer` and `port` unless the rule's peer or port list is empty. Indexes start at 0 and point into the policy's `ingress` or `egress` list, then into the rule's peers and ports.
+- `selecting`: the NetworkPolicies that select the group for that direction, as `namespace/name`.
+- `allowing`: the rules that allow the connection, each with `layer`, `policy`, `direction` and `rule`, plus `peer` and `port` unless the rule's peer or port list is empty. Indexes start at 0 and point into the policy's `ingress` or `egress` list, then into the rule's peers and ports (`from`/`to` and `protocols` for a ClusterNetworkPolicy).
 - `missing`: what could not be read or evaluated, with `namespace`, `kind`, and `name` and `field` when they apply. `{"namespace": "shop", "kind": "NetworkPolicy"}` means the policies of `shop` could not be read; a `field` names a policy field this release cannot evaluate.
 - `ports`: without `--port`, the ports this side allows towards the other group, as a port set (see Ports).
 - `warnings`.
 
+On clusters with the Network Policy API, a side that a ClusterNetworkPolicy selects, or whose cluster policies could not all be read, also has:
+
+- `layer`: the layer that decided the side, `Admin`, `NetworkPolicy`, `Baseline` or `Default` (nothing decided, so Kubernetes allows), and empty when the side could not be decided. Layers run in that order; a policy in `selecting` or `clusterSelecting` whose layer comes after `layer` was not consulted. A ClusterNetworkPolicy of the deciding tier that is not among the rules may have been evaluated without matching or skipped after the decision or a Pass.
+- `clusterSelecting`: the ClusterNetworkPolicies whose subject selects the group and that have rules for the direction, as `{"name", "layer"}`, in evaluation order.
+- `denying`: the ClusterNetworkPolicy Deny rules that decided the side.
+- `passed`: the Pass rules met before the deciding layer, in evaluation order.
+
+A rule of a ClusterNetworkPolicy has `layer` `Admin` or `Baseline`, `policy` its name without namespace, `action` (`Accept`, `Deny` or `Pass`) and `ruleName` when the rule has a name.
+
+In `missing`, the cluster-scoped kinds `ClusterNetworkPolicy`, `AdminNetworkPolicy` and `BaselineAdminNetworkPolicy` have an empty `namespace`:
+
+- without `name`, the list of that kind could not be read;
+- an `AdminNetworkPolicy` or `BaselineAdminNetworkPolicy` with a `name` is an object of the earlier API, which varco does not evaluate;
+- a `ClusterNetworkPolicy` with a `name` and no `field` applies to a query without port, which varco evaluates only with a port;
+- `field` `spec.priority` marks a ClusterNetworkPolicy that shares its tier and priority with one acting differently on the same traffic.
+
+When the ClusterNetworkPolicies or the earlier AdminNetworkPolicies could not all be read, or the earlier ones exist, each side keeps the state the evaluated layers give, with the reason in `missing`, and every pair is `Undetermined`: a policy varco could not evaluate may override any side. On such a side `missing` is not empty although its state is not `Unknown`.
+
+None of these keys appear on clusters without the API.
+
 | `state` | Meaning |
 |---------|---------|
 | `NotIsolated` | no policy selects the group for this direction, so everything is allowed |
-| `Allowed` | the group is isolated and at least one rule allows the connection |
-| `Blocked` | the group is isolated and no rule allows the connection |
+| `Allowed` | the group is isolated and at least one rule allows the connection, or a ClusterNetworkPolicy accepts it |
+| `Blocked` | the group is isolated and no rule allows the connection, or a ClusterNetworkPolicy denies it |
 | `Unknown` | a forbidden read or a policy varco cannot evaluate prevents a decision |
 | `OutsideCluster` | the side is an `ip/` endpoint, which no NetworkPolicy governs |
 
