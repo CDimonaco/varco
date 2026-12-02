@@ -54,8 +54,29 @@ type jsonPair struct {
 }
 
 type jsonSide struct {
-	State     string   `json:"state"`
-	Selecting []string `json:"selecting"`
+	State string `json:"state"`
+	// Layer is nil on a side no ClusterNetworkPolicy takes part in.
+	Layer            *string       `json:"layer"`
+	Selecting        []string      `json:"selecting"`
+	Allowing         []jsonRuleRef `json:"allowing"`
+	Denying          []jsonRuleRef `json:"denying"`
+	Passed           []jsonRuleRef `json:"passed"`
+	Missing          []jsonMissing `json:"missing"`
+	ClusterSelecting []struct {
+		Name string `json:"name"`
+	} `json:"clusterSelecting"`
+}
+
+type jsonMissing struct {
+	Kind string `json:"kind"`
+}
+
+type jsonRuleRef struct {
+	Layer    string `json:"layer"`
+	Policy   string `json:"policy"`
+	Rule     int    `json:"rule"`
+	Action   string `json:"action"`
+	RuleName string `json:"ruleName"`
 }
 
 // TestReachability asks the main reachability questions on the cluster and compares each verdict
