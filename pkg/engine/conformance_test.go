@@ -41,7 +41,7 @@ type probe struct {
 
 // loadConformance decodes the base manifests and the given policy files into a snapshot. The
 // StatefulSets have no pods in the files, so each replica becomes a running pod named as the
-// StatefulSet controller names them, with an IP derived from the namespace and replica index.
+// StatefulSet controller names them, with an IP of its own.
 func loadConformance(files ...string) (engine.Snapshot, error) {
 	// Upstream renders the manifests as Go templates, filling in free host ports for the
 	// host-network centaur StatefulSet; any distinct values do here.
@@ -135,8 +135,10 @@ func addObject(snap *engine.Snapshot, doc []byte) error {
 			labels["apps.kubernetes.io/pod-index"] = strconv.Itoa(int(r))
 			snap.Pods = append(snap.Pods, corev1.Pod{
 				Namespace: sts.Namespace, Name: name, Labels: labels, Spec: sts.Spec.Template.Spec,
+				// Every pod gets its own IP, as on a cluster: rules that name pod IPs must not match
+				// other pods.
 				Status: corev1.PodStatus{
-					Phase: corev1.PodRunning, PodIP: fmt.Sprintf("10.244.%d.%d", len(snap.Namespaces), 10+r),
+					Phase: corev1.PodRunning, PodIP: fmt.Sprintf("10.244.0.%d", 10+len(snap.Pods)),
 				},
 			})
 		}
@@ -163,6 +165,15 @@ func runProbes(s *suite.Suite, snap engine.Snapshot, name string, probes []probe
 			want = engine.ResultReachable
 		}
 		s.Equal(want, verdict.Result, "%s: %s to %s on %d/%s", name, p.client, p.server, p.port.Number, p.port.Protocol)
+
+		// The answer without port holds the port exactly when upstream reaches it.
+		ports, err := engine.Evaluate(snap, engine.Query{
+			Source: podTarget(clientNS, clientPod), Destination: podTarget(serverNS, serverPod),
+		})
+		s.Require().NoError(err)
+		s.Require().Len(ports.Pairs, 1)
+		s.Equal(p.reachable, ports.Pairs[0].Ports.Contains(p.port.Protocol, p.port.Number),
+			"%s without port: %s to %s on %d/%s", name, p.client, p.server, p.port.Number, p.port.Protocol)
 	}
 }
 
@@ -193,6 +204,8 @@ func mutateCNP(snap *engine.Snapshot, name string, mutate func(*npav1beta1.Clust
 }
 
 // setNamespaceLabels applies an upstream PatchNamespace that replaces the labels.
+//
+//nolint:unparam // the upstream tests relabel one namespace only, but PatchNamespace names it
 func setNamespaceLabels(snap *engine.Snapshot, name string, labels map[string]string) {
 	for i := range snap.Namespaces {
 		if snap.Namespaces[i].Name == name {
@@ -276,6 +289,14 @@ func (s *ConformanceSuite) TestAdminTier() {
 	runConformance(&s.Suite, conformanceAdminTier())
 }
 
+func (s *ConformanceSuite) TestBaselineTier() {
+	runConformance(&s.Suite, conformanceBaselineTier())
+}
+
+func (s *ConformanceSuite) TestExperimental() {
+	runConformance(&s.Suite, conformanceExperimental())
+}
+
 func (s *ConformanceSuite) TestBaseManifestsWithoutPolicies() {
 	snap, err := loadConformance()
 	s.Require().NoError(err)
@@ -307,4 +328,119 @@ func (s *ConformanceSuite) TestBaseManifestsWithoutPolicies() {
 			true,
 		},
 	})
+}
+
+// TestExperimentalNodePeers covers CNPAdminTierEgressNodePeers and CNPBaselineTierEgressNodePeers of
+// conformance/tests/*-network-policy-experimental-egress-rules.go. varco cannot give upstream's
+// answers there, for two reasons each checked here. Upstream's server, centaur-1, uses the host
+// network, which policies never select and varco excludes, so upstream's probes are undetermined.
+// And the rules name nodes peers, which varco does not evaluate, so even a pod a nodes rule could
+// apply to is undetermined, naming the field.
+func (s *ConformanceSuite) TestExperimentalNodePeers() {
+	const centaur = "network-policy-conformance-forbidden-forrest/centaur-1"
+	// The upstream probes, HostNetworkPorts[i] being 34345+i in loadConformance.
+	tests := []struct {
+		fixture, policy string
+		probes          []probe
+	}{
+		{
+			"admin_tier/experimental-egress-selector-rules.yaml",
+			"node-and-cidr-as-peers-example",
+			[]probe{
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34345, Protocol: corev1.ProtocolTCP},
+					true,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34347, Protocol: corev1.ProtocolUDP},
+					true,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34346, Protocol: corev1.ProtocolTCP},
+					false,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34349, Protocol: corev1.ProtocolUDP},
+					false,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34351, Protocol: corev1.ProtocolSCTP},
+					false,
+				},
+			},
+		},
+		{
+			"baseline_tier/experimental-egress-selector-rules.yaml",
+			"default",
+			[]probe{
+				{
+					"network-policy-conformance-gryffindor/harry-potter-0",
+					centaur,
+					engine.Port{Number: 34345, Protocol: corev1.ProtocolTCP},
+					true,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34346, Protocol: corev1.ProtocolTCP},
+					true,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34349, Protocol: corev1.ProtocolUDP},
+					false,
+				},
+				{
+					"network-policy-conformance-gryffindor/harry-potter-1",
+					centaur,
+					engine.Port{Number: 34351, Protocol: corev1.ProtocolSCTP},
+					false,
+				},
+			},
+		},
+	}
+	ask := func(snap engine.Snapshot, client, server string, port engine.Port) engine.Verdict {
+		clientNS, clientPod, _ := strings.Cut(client, "/")
+		serverNS, serverPod, _ := strings.Cut(server, "/")
+		verdict, err := engine.Evaluate(snap, engine.Query{
+			Source: podTarget(clientNS, clientPod), Destination: podTarget(serverNS, serverPod), Port: &port,
+		})
+		s.Require().NoError(err)
+
+		return verdict
+	}
+	for _, tc := range tests {
+		snap, err := loadConformance(tc.fixture)
+		s.Require().NoError(err, tc.fixture)
+		for _, p := range tc.probes {
+			verdict := ask(snap, p.client, p.server, p.port)
+			s.Equal(engine.ResultUndetermined, verdict.Result, "%s: %s on %d/%s", tc.fixture, p.client, p.port.Number,
+				p.port.Protocol)
+			s.Len(verdict.Excluded, 1, "%s: the host-network server is excluded", tc.fixture)
+		}
+
+		// A pod that egress rule 0, a nodes peer on 34345/TCP, could apply to.
+		verdict := ask(
+			snap,
+			"network-policy-conformance-gryffindor/harry-potter-1",
+			"network-policy-conformance-ravenclaw/luna-lovegood-0",
+			engine.Port{Number: 34345, Protocol: corev1.ProtocolTCP},
+		)
+		s.Equal(engine.ResultUndetermined, verdict.Result, tc.fixture)
+		s.Require().Len(verdict.Pairs, 1, tc.fixture)
+		s.Contains(verdict.Pairs[0].Egress.Missing, engine.Missing{
+			Kind: "ClusterNetworkPolicy", Name: tc.policy, Field: "spec.egress[0].to[0].nodes",
+		}, tc.fixture)
+	}
 }
