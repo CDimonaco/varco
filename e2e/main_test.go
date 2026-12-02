@@ -327,6 +327,22 @@ func (s *Suite) TestReaderHasNoOtherPermission() {
 	s.Equal("yes", strings.TrimSpace(string(out)), "list clusternetworkpolicies")
 }
 
+// TestEnforcer checks the cluster itself, with traffic only: a NetworkPolicy blocks client to
+// server, and an Admin-tier ClusterNetworkPolicy that accepts it lets it through. The connection
+// opens only when kube-network-policies enforces ClusterNetworkPolicy and nothing else enforces
+// NetworkPolicy, kindnet included, so a setup that drifted from that fails here.
+func (s *Suite) TestEnforcer() {
+	s.applyIn("enforcer", "testdata/enforcer.yaml")
+	s.kubectl("wait", "--for=condition=Ready", "pod", "--all", "-n", "enforcer", "--timeout=180s")
+	server := s.kubectl("get", "pod", "server", "-n", "enforcer", "-o", "jsonpath={.status.podIP}")
+	port := jsonPort{Number: 8080, Protocol: "TCP"}
+
+	s.expectConnection("enforcer", "client", server, port, false)
+	s.kubectl("apply", "-f", "testdata/enforcer-accept.yaml")
+	s.T().Cleanup(func() { s.kubectl("delete", "-f", "testdata/enforcer-accept.yaml") })
+	s.expectConnection("enforcer", "client", server, port, true)
+}
+
 // TestSmoke asks two questions end to end: two pods are reachable without policies and not
 // reachable once b denies all ingress, which shows varco read the policy from the cluster. Each
 // time the reader only read the smoke namespace. Comparing verdicts with real traffic is the job
