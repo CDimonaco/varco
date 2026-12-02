@@ -379,21 +379,6 @@ func (s *TiersSuite) TestUndecidableRules() {
 		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "future", Field: "spec.tier"}},
 			verdict.Pairs[0].Ingress.Missing)
 	})
-	s.Run("a query without port", func() {
-		snap := twoNamespaces()
-		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
-			ingressOf(cnp("deny-web", npav1beta1.AdminTier, 10, "shop"), fromWeb("", deny)),
-		}
-
-		verdict, err := engine.Evaluate(snap, engine.Query{
-			Source: podTarget("web", "frontend"), Destination: podTarget("shop", "backend"),
-		})
-
-		s.Require().NoError(err)
-		s.Equal(engine.ResultUndetermined, verdict.Result)
-		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "deny-web"}}, verdict.Pairs[0].Ingress.Missing)
-		s.True(verdict.Pairs[0].Ingress.Ports.IsEmpty())
-	})
 }
 
 func (s *TiersSuite) TestIncompleteClusterPolicies() {
@@ -635,21 +620,6 @@ func (s *TiersSuite) TestWalkEdges() {
 		}
 
 		s.Equal(engine.ResultUndetermined, s.evaluate(snap).Result)
-	})
-	s.Run("a query without port says why", func() {
-		snap := twoNamespaces()
-		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
-			ingressOf(cnp("deny-web", npav1beta1.AdminTier, 10, "shop"), fromWeb("", deny)),
-		}
-
-		verdict, err := engine.Evaluate(snap, engine.Query{
-			Source: podTarget("web", "frontend"), Destination: podTarget("shop", "backend"),
-		})
-
-		s.Require().NoError(err)
-		s.Equal("frontend to backend on any port is undetermined: ClusterNetworkPolicy deny-web applies, and ports"+
-			" through ClusterNetworkPolicies are evaluated only for a query with a port", verdict.Summary)
-		s.Len(verdict.Pairs[0].Ingress.Warnings, 1)
 	})
 }
 

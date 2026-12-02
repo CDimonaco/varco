@@ -395,9 +395,9 @@ func goldenCases() []goldenCase {
 		{"cnp-experimental-field", func() *kubetest.Cluster {
 			return withCluster(shop(), adminEgress("nodes", 10, "", "Deny", &metav1.LabelSelector{}))
 		}, frontToService, 3},
-		{"cnp-ports-undetermined", func() *kubetest.Cluster {
+		{"cnp-port-set", func() *kubetest.Cluster {
 			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "", "Deny"))
-		}, toBackendPorts, 3},
+		}, toBackendPorts, 1},
 		{"cnp-legacy-baseline", func() *kubetest.Cluster {
 			c := shop(allowFrontendOn8080())
 			c.Objects["baselineadminnetworkpolicies.v1alpha1.policy.networking.k8s.io"] = map[string][]any{

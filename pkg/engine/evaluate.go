@@ -264,14 +264,8 @@ func summarize(v Verdict, dstGroups []PodGroup, reason string) string {
 			}
 
 			if len(side.Denying) > 0 {
-				var names []string
-				for _, r := range side.Denying {
-					names = append(names, r.Policy)
-				}
-
-				return fmt.Sprintf("%s cannot reach %s %s: %s denied by %s policy %s", src, dst, onAny,
-					strings.ToLower(string(side.Direction)), strings.ToLower(string(side.Layer)),
-					strings.Join(slices.Compact(names), ", "))
+				return fmt.Sprintf("%s cannot reach %s %s: %s denied by %s", src, dst, onAny,
+					strings.ToLower(string(side.Direction)), deniedBy(side))
 			}
 
 			return fmt.Sprintf("%s cannot reach %s %s: %s blocked by %s",
@@ -285,6 +279,25 @@ func summarize(v Verdict, dstGroups []PodGroup, reason string) string {
 	}
 
 	return fmt.Sprintf("%s to %s %s is undetermined: %s", src, dst, onAny, undeterminedReason(v, reason))
+}
+
+// deniedBy names the policies that denied a blocked side, each with its own tier: without a port,
+// different ports of one side may be denied by different tiers, and the ports left blocked by the
+// NetworkPolicies.
+func deniedBy(side SideVerdict) string {
+	var names []string
+	for _, r := range side.Denying {
+		name := strings.ToLower(string(r.Layer)) + " policy " + r.Policy
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	blocked := ""
+	if side.Layer == LayerNetworkPolicy && len(side.Selecting) > 0 {
+		blocked = " and blocked by " + strings.Join(side.Selecting, ", ")
+	}
+
+	return strings.Join(names, ", ") + blocked
 }
 
 // onAnyPort is the summary's port phrase for a statement about every port of a query without port.
@@ -378,9 +391,6 @@ func describeMissing(m Missing) string {
 	case m.Kind == kindClusterNetworkPolicy && m.Field == "spec.priority":
 		return fmt.Sprintf("ClusterNetworkPolicy %s shares its tier and priority with a policy that acts differently"+
 			" on this traffic", m.Name)
-	case m.Kind == kindClusterNetworkPolicy && m.Field == "":
-		return fmt.Sprintf("ClusterNetworkPolicy %s applies, and ports through ClusterNetworkPolicies are evaluated"+
-			" only for a query with a port", m.Name)
 	case m.Kind == kindClusterNetworkPolicy:
 		return fmt.Sprintf("ClusterNetworkPolicy %s uses %s, which this release cannot evaluate", m.Name, m.Field)
 	case m.Field != "":
