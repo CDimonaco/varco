@@ -10,6 +10,13 @@ import (
 	"github.com/CDimonaco/varco/pkg/engine"
 )
 
+// The cluster-scoped policy kinds an engine.Missing entry can name.
+const (
+	kindClusterNetworkPolicy       = "ClusterNetworkPolicy"
+	kindAdminNetworkPolicy         = "AdminNetworkPolicy"
+	kindBaselineAdminNetworkPolicy = "BaselineAdminNetworkPolicy"
+)
+
 // writeText prints a verdict for people (docs/cli.md, Text output). The sections and their
 // order are fixed; the wording inside them may change, which is why scripts use -o json.
 func writeText(w io.Writer, v engine.Verdict) error {
@@ -134,22 +141,103 @@ func writeSide(b *strings.Builder, s engine.SideVerdict, traffic string) {
 		if !s.Ports.IsEmpty() {
 			ports = " on " + s.Ports.String()
 		}
-		fmt.Fprintf(b, "    %-9s allowed by %s%s\n", label, strings.Join(refs, ", "), ports)
+		verb := "allowed"
+		if s.Layer == engine.LayerAdmin || s.Layer == engine.LayerBaseline {
+			verb = "accepted"
+		}
+		fmt.Fprintf(b, "    %-9s %s by %s%s\n", label, verb, strings.Join(refs, ", "), ports)
 	case engine.SideBlocked:
-		fmt.Fprintf(b, "    %-9s blocked: no rule of %s allows %s\n", label, strings.Join(s.Selecting, ", "), traffic)
+		if len(s.Denying) == 0 {
+			fmt.Fprintf(
+				b,
+				"    %-9s blocked: no rule of %s allows %s\n",
+				label,
+				strings.Join(s.Selecting, ", "),
+				traffic,
+			)
+
+			break
+		}
+		refs := make([]string, 0, len(s.Denying))
+		for _, r := range s.Denying {
+			refs = append(refs, describeRule(r))
+		}
+		fmt.Fprintf(b, "    %-9s denied by %s\n", label, strings.Join(refs, ", "))
 	case engine.SideUnknown:
 		fmt.Fprintf(b, "    %-9s undetermined\n", label)
 	}
-	if len(s.Selecting) > 0 && s.State != engine.SideBlocked {
-		fmt.Fprintf(b, "    %-9s selected by %s\n", "", strings.Join(s.Selecting, ", "))
+	for _, r := range s.Passed {
+		fmt.Fprintf(b, "    %-9s passed by %s\n", "", describeRule(r))
+	}
+	// A NetworkPolicy blocking the side is named on the blocked line already. A policy whose layer
+	// comes after the deciding one was not consulted.
+	if len(s.Selecting) > 0 && (s.State != engine.SideBlocked || len(s.Denying) > 0) {
+		fmt.Fprintf(b, "    %-9s selected by %s%s\n", "", strings.Join(s.Selecting, ", "),
+			notConsulted(engine.LayerNetworkPolicy, s.Layer))
+	}
+	if others := otherClusterPolicies(s); len(others) > 0 {
+		fmt.Fprintf(b, "    %-9s selected by %s\n", "", strings.Join(others, ", "))
 	}
 	for _, m := range s.Missing {
 		fmt.Fprintf(b, "    %-9s not evaluated: %s\n", "", describeMissing(m))
 	}
 }
 
+// layerRank orders the layers as they are evaluated. An empty layer, an undecided side, ranks
+// after every other, so nothing is marked as not consulted.
+func layerRank(l engine.Layer) int {
+	order := []engine.Layer{engine.LayerAdmin, engine.LayerNetworkPolicy, engine.LayerBaseline, engine.LayerDefault}
+	if i := slices.Index(order, l); i >= 0 {
+		return i
+	}
+
+	return len(order)
+}
+
+// notConsulted marks a policy of layer when the side was decided by an earlier layer.
+func notConsulted(layer, decided engine.Layer) string {
+	if layerRank(layer) > layerRank(decided) {
+		return " (not consulted)"
+	}
+
+	return ""
+}
+
+// otherClusterPolicies names the ClusterNetworkPolicies that select the side but did not decide
+// it or pass it on, so a reader sees every cluster policy that could matter once the deciding one
+// changes.
+func otherClusterPolicies(s engine.SideVerdict) []string {
+	shown := map[string]bool{}
+	for _, r := range slices.Concat(s.Allowing, s.Denying, s.Passed) {
+		shown[r.Policy] = true
+	}
+	var out []string
+	for _, c := range s.ClusterSelecting {
+		if shown[c.Name] {
+			continue
+		}
+		tier := "cluster"
+		if c.Layer != "" {
+			tier = strings.ToLower(string(c.Layer))
+		}
+		out = append(out, fmt.Sprintf("%s policy %s%s", tier, c.Name, notConsulted(c.Layer, s.Layer)))
+	}
+
+	return out
+}
+
 func describeRule(r engine.RuleRef) string {
 	dir := strings.ToLower(string(r.Direction))
+	// A ClusterNetworkPolicy rule is named by its tier, policy and position, and by its name when
+	// it has one.
+	if r.Layer == engine.LayerAdmin || r.Layer == engine.LayerBaseline {
+		s := fmt.Sprintf("%s policy %s %s[%d]", strings.ToLower(string(r.Layer)), r.Policy, dir, r.Rule)
+		if r.RuleName != "" {
+			s += " (" + r.RuleName + ")"
+		}
+
+		return s
+	}
 	s := fmt.Sprintf("%s %s[%d]", r.Policy, dir, r.Rule)
 	if r.Peer != nil {
 		peers := "from"
@@ -167,6 +255,23 @@ func describeRule(r engine.RuleRef) string {
 
 func describeMissing(m engine.Missing) string {
 	switch {
+	case m.Namespace == "" && m.Name == "" && m.Kind != "Namespace":
+		return m.Kind + " objects unreadable"
+	case m.Kind == kindAdminNetworkPolicy || m.Kind == kindBaselineAdminNetworkPolicy:
+		return fmt.Sprintf("%s %s of the earlier v1alpha1 API, which varco does not evaluate", m.Kind, m.Name)
+	case m.Kind == kindClusterNetworkPolicy && m.Field == "spec.tier":
+		return fmt.Sprintf("ClusterNetworkPolicy %s has a tier this release does not know", m.Name)
+	case m.Kind == kindClusterNetworkPolicy && m.Field == "spec.subject":
+		return fmt.Sprintf("ClusterNetworkPolicy %s has a subject this release cannot read", m.Name)
+	case m.Kind == kindClusterNetworkPolicy && m.Field == "spec.priority":
+		return fmt.Sprintf(
+			"ClusterNetworkPolicy %s has the tier and priority of a policy that acts differently",
+			m.Name,
+		)
+	case m.Kind == kindClusterNetworkPolicy && m.Field == "":
+		return fmt.Sprintf("ClusterNetworkPolicy %s applies; ask with --port to evaluate it", m.Name)
+	case m.Kind == kindClusterNetworkPolicy:
+		return fmt.Sprintf("ClusterNetworkPolicy %s uses %s", m.Name, m.Field)
 	case m.Field != "":
 		return fmt.Sprintf("%s/%s uses %s", m.Namespace, m.Name, m.Field)
 	case m.Kind == "Namespace":

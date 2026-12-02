@@ -1,0 +1,18 @@
+exit: 3
+--- stdout
+Context: kind-dev (cluster kind-dev)
+Query: shop/deployment/frontend -> shop/service/backend on 80/TCP (service), 8080/TCP on the pods
+
+Result: UNDETERMINED
+frontend to backend on 80/TCP is undetermined: ClusterNetworkPolicy nodes uses spec.egress[0].to[0].nodes, which this release cannot evaluate
+
+[1] shop/frontend-1,frontend-2 [app=frontend] -> shop/backend-1,backend-2 [app=backend]
+    UNDETERMINED
+    egress:   undetermined
+              selected by admin policy nodes
+              not evaluated: ClusterNetworkPolicy nodes uses spec.egress[0].to[0].nodes
+    ingress:  not isolated
+
+Excluded: none
+Note: verdicts reflect declared NetworkPolicies; enforcement depends on the cluster network plugin
+--- stderr

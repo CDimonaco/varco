@@ -85,6 +85,31 @@ The sections, in order:
 - `Warning:` one line per warning.
 - `Note:` the enforcement note.
 
+With ClusterNetworkPolicies, a side decided by the Admin or Baseline tier says `accepted by` or
+`denied by` and names the tier, the policy, the rule and its name when it has one, and each Pass
+rule the evaluation went through. NetworkPolicies that select the side but were not consulted,
+because the Admin tier decided, are marked so:
+
+```text
+    ingress:  denied by admin policy deny-shop ingress[0] (block-shop)
+              selected by shop/allow-frontend (not consulted)
+```
+
+```text
+    ingress:  allowed by shop/allow-frontend ingress[0].from[0].ports[0]
+              passed by admin policy hand-over ingress[0] (to-namespaces)
+              selected by shop/allow-frontend
+```
+
+Other ClusterNetworkPolicies that select the side are listed on a `selected by` line, marked
+`(not consulted)` when their tier comes after the one that decided. What varco could not evaluate
+is listed on `not evaluated:` lines, such as two ClusterNetworkPolicies of the same tier and
+priority that act differently, a ClusterNetworkPolicy list that could not be read, or
+AdminNetworkPolicies of the earlier API. When the cluster policies could not all be read, a side
+keeps the state of the layers varco did evaluate and the pair is undetermined. A side decided by a
+NetworkPolicy or by nothing reads as before, so clusters without the Network Policy API print
+exactly what they printed before.
+
 Without `--port`, the `Query:` line says `on any port`, and the result line of a reachable pair
 is replaced by the allowed set:
 
