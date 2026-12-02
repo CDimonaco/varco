@@ -132,37 +132,9 @@ func writeSide(b *strings.Builder, s engine.SideVerdict, traffic string) {
 	case engine.SideOutsideCluster:
 		fmt.Fprintf(b, "    %-9s outside the cluster\n", label)
 	case engine.SideAllowed:
-		refs := make([]string, 0, len(s.Allowing))
-		for _, r := range s.Allowing {
-			refs = append(refs, describeRule(r))
-		}
-		// Without --port an allowed side also says which ports it allows.
-		ports := ""
-		if !s.Ports.IsEmpty() {
-			ports = " on " + s.Ports.String()
-		}
-		verb := "allowed"
-		if s.Layer == engine.LayerAdmin || s.Layer == engine.LayerBaseline {
-			verb = "accepted"
-		}
-		fmt.Fprintf(b, "    %-9s %s by %s%s\n", label, verb, strings.Join(refs, ", "), ports)
+		writeAllowed(b, s, label)
 	case engine.SideBlocked:
-		if len(s.Denying) == 0 {
-			fmt.Fprintf(
-				b,
-				"    %-9s blocked: no rule of %s allows %s\n",
-				label,
-				strings.Join(s.Selecting, ", "),
-				traffic,
-			)
-
-			break
-		}
-		refs := make([]string, 0, len(s.Denying))
-		for _, r := range s.Denying {
-			refs = append(refs, describeRule(r))
-		}
-		fmt.Fprintf(b, "    %-9s denied by %s\n", label, strings.Join(refs, ", "))
+		writeBlocked(b, s, label, traffic)
 	case engine.SideUnknown:
 		fmt.Fprintf(b, "    %-9s undetermined\n", label)
 	}
@@ -171,7 +143,9 @@ func writeSide(b *strings.Builder, s engine.SideVerdict, traffic string) {
 	}
 	// A NetworkPolicy blocking the side is named on the blocked line already. A policy whose layer
 	// comes after the deciding one was not consulted.
-	if len(s.Selecting) > 0 && (s.State != engine.SideBlocked || len(s.Denying) > 0) {
+	blockedByNetworkPolicies := s.State == engine.SideBlocked &&
+		(len(s.Denying) == 0 || s.Layer == engine.LayerNetworkPolicy)
+	if len(s.Selecting) > 0 && !blockedByNetworkPolicies {
 		fmt.Fprintf(b, "    %-9s selected by %s%s\n", "", strings.Join(s.Selecting, ", "),
 			notConsulted(engine.LayerNetworkPolicy, s.Layer))
 	}
@@ -181,6 +155,53 @@ func writeSide(b *strings.Builder, s engine.SideVerdict, traffic string) {
 	for _, m := range s.Missing {
 		fmt.Fprintf(b, "    %-9s not evaluated: %s\n", "", describeMissing(m))
 	}
+}
+
+// writeAllowed prints the line of an allowed side and, without --port, the rules that deny its
+// other ports.
+func writeAllowed(b *strings.Builder, s engine.SideVerdict, label string) {
+	verb := "allowed"
+	if s.Layer == engine.LayerAdmin || s.Layer == engine.LayerBaseline {
+		verb = "accepted"
+	}
+	// Ports no rule decided are allowed by the Kubernetes default.
+	by := describeRules(s.Allowing)
+	if by == "" {
+		by = "default"
+	}
+	// Without --port an allowed side also says which ports it allows.
+	ports := ""
+	if !s.Ports.IsEmpty() {
+		ports = " on " + s.Ports.String()
+	}
+	fmt.Fprintf(b, "    %-9s %s by %s%s\n", label, verb, by, ports)
+	if len(s.Denying) > 0 {
+		fmt.Fprintf(b, "    %-9s denied by %s\n", "", describeRules(s.Denying))
+	}
+}
+
+// writeBlocked prints the lines of a blocked side: the deny rules, and the NetworkPolicies that
+// block the traffic, or without --port the ports the deny rules left.
+func writeBlocked(b *strings.Builder, s engine.SideVerdict, label, traffic string) {
+	if len(s.Denying) == 0 {
+		fmt.Fprintf(b, "    %-9s blocked: no rule of %s allows %s\n", label, strings.Join(s.Selecting, ", "), traffic)
+
+		return
+	}
+	fmt.Fprintf(b, "    %-9s denied by %s\n", label, describeRules(s.Denying))
+	if s.Layer == engine.LayerNetworkPolicy && len(s.Selecting) > 0 {
+		fmt.Fprintf(b, "    %-9s blocked: no rule of %s allows the other ports\n", "", strings.Join(s.Selecting, ", "))
+	}
+}
+
+// describeRules renders rule references, comma separated.
+func describeRules(rs []engine.RuleRef) string {
+	refs := make([]string, 0, len(rs))
+	for _, r := range rs {
+		refs = append(refs, describeRule(r))
+	}
+
+	return strings.Join(refs, ", ")
 }
 
 // layerRank orders the layers as they are evaluated. An empty layer, an undecided side, ranks

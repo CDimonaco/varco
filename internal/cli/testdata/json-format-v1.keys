@@ -197,6 +197,7 @@
 .verdict.pairs[].ingress.denying[].layer
 .verdict.pairs[].ingress.denying[].peer
 .verdict.pairs[].ingress.denying[].policy
+.verdict.pairs[].ingress.denying[].port
 .verdict.pairs[].ingress.denying[].rule
 .verdict.pairs[].ingress.denying[].ruleName
 .verdict.pairs[].ingress.direction
