@@ -268,8 +268,6 @@ func describeMissing(m engine.Missing) string {
 			"ClusterNetworkPolicy %s has the tier and priority of a policy that acts differently",
 			m.Name,
 		)
-	case m.Kind == kindClusterNetworkPolicy && m.Field == "":
-		return fmt.Sprintf("ClusterNetworkPolicy %s applies; ask with --port to evaluate it", m.Name)
 	case m.Kind == kindClusterNetworkPolicy:
 		return fmt.Sprintf("ClusterNetworkPolicy %s uses %s", m.Name, m.Field)
 	case m.Field != "":

@@ -307,9 +307,11 @@ type SideVerdict struct {
 	// not consulted, and neither was a NetworkPolicy in Selecting when Layer is [LayerAdmin].
 	ClusterSelecting []ClusterPolicyRef
 	// Layer is the layer that decided the side: [LayerDefault] when none did, and empty when the
-	// side is outside the cluster or could not be decided.
+	// side is outside the cluster or could not be decided. Without a query port, each port may be
+	// decided by another layer, and Layer is the last one any port reached.
 	Layer Layer
-	// Allowing lists the rules that allow the connection, for a query with a port.
+	// Allowing lists the rules that allow the connection: for a query without a port, the rules
+	// that allow any of Ports.
 	Allowing []RuleRef
 	// Denying lists the ClusterNetworkPolicy Deny rules that decided the side.
 	Denying []RuleRef

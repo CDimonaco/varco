@@ -3,9 +3,13 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 )
 
@@ -74,15 +78,7 @@ func walkLayers(snap Snapshot, dir Direction, self, other, dst PodGroup, port *P
 		return side
 	}
 	if port == nil {
-		// ponytail: port sets through the cluster tiers are not computed yet, so a side a
-		// ClusterNetworkPolicy may decide is unknown rather than wrong.
-		first := side.ClusterSelecting[0].Name
-		side.State, side.Layer, side.Ports = SideUnknown, "", PortSet{}
-		side.Missing = append(side.Missing, Missing{Kind: kindClusterNetworkPolicy, Name: first})
-		side.Warnings = append(side.Warnings, fmt.Sprintf(
-			"ClusterNetworkPolicy %s applies to %s; ask with a port to evaluate it", first, self.ID))
-
-		return side
+		return walkPortSet(snap, dir, self, other, dst, side, slices.Concat(admin, baseline))
 	}
 
 	// The types, Tier: the Admin tier is evaluated before NetworkPolicies, and a final action
@@ -111,6 +107,201 @@ func walkLayers(snap Snapshot, dir Direction, self, other, dst PodGroup, port *P
 	}
 
 	return side
+}
+
+// walkPortSet answers a side without a query port. The types decide each connection, so each
+// port, on its own in the Tier order walkLayers follows: the port space is cut where any rule's
+// ports start or end, every piece is walked with one of its ports, since every port of a piece
+// meets the same rules, and the pieces are put back together. The answer is the one asking every
+// port one at a time would give. np is the side the NetworkPolicies give on every port.
+func walkPortSet(
+	snap Snapshot, dir Direction, self, other, dst PodGroup, np SideVerdict, candidates []clusterCandidate,
+) SideVerdict {
+	side := SideVerdict{Direction: dir, Selecting: np.Selecting, ClusterSelecting: np.ClusterSelecting}
+	var allowed PortSet
+	unknown, open := false, true
+	// ponytail: every piece runs the whole walk, NetworkPolicies included, so a side costs one
+	// walk per piece (about ten times a side without ClusterNetworkPolicy on the large benchmark
+	// snapshot). Evaluate the NetworkPolicy layer once as a port set if many policy ports make it slow.
+	for _, piece := range portPieces(portEdges(snap, dir, dst, np.Selecting, candidates)) {
+		port := Port{Number: piece.from, Protocol: piece.protocol}
+		got := walkLayers(snap, dir, self, other, dst, &port)
+		set := PortRangeSet(piece.protocol, piece.from, piece.to)
+		switch got.State {
+		case SideAllowed, SideNotIsolated:
+			allowed = allowed.Union(set)
+		case SideUnknown:
+			unknown = true
+		case SideBlocked, SideOutsideCluster:
+		}
+		open = open && got.State == SideNotIsolated
+		// The side names the last layer any port reached, so that no policy a port went through
+		// reads as not consulted.
+		if layerRank(got.Layer) > layerRank(side.Layer) {
+			side.Layer = got.Layer
+		}
+		side.Allowing = appendNew(side.Allowing, got.Allowing...)
+		side.Denying = appendNew(side.Denying, got.Denying...)
+		side.Passed = appendNew(side.Passed, got.Passed...)
+		for _, m := range got.Missing {
+			if !slices.Contains(side.Missing, m) {
+				side.Missing = append(side.Missing, m)
+			}
+		}
+		for _, w := range got.Warnings {
+			if !slices.Contains(side.Warnings, w) {
+				side.Warnings = append(side.Warnings, w)
+			}
+		}
+	}
+	// As for NetworkPolicies alone, ports that could not be decided might be allowed, so the side
+	// is unknown and Ports is what is known to be allowed.
+	switch {
+	case unknown:
+		side.State, side.Layer, side.Ports = SideUnknown, "", allowed
+	case open:
+		side.State = SideNotIsolated
+	case allowed.IsEmpty():
+		side.State = SideBlocked
+	default:
+		side.State, side.Ports = SideAllowed, allowed
+	}
+
+	return side
+}
+
+// portPiece is a range of ports of one protocol that no rule splits.
+type portPiece struct {
+	protocol corev1.Protocol
+	from, to int32
+}
+
+// portPieces cuts the ports of every protocol at its edges, the sorted first ports of the pieces.
+func portPieces(edges map[corev1.Protocol][]int32) []portPiece {
+	var pieces []portPiece
+	for _, protocol := range protocols() {
+		starts := edges[protocol]
+		for i, from := range starts {
+			to := maxPort
+			if i+1 < len(starts) {
+				to = starts[i+1] - 1
+			}
+			pieces = append(pieces, portPiece{protocol: protocol, from: from, to: to})
+		}
+	}
+
+	return pieces
+}
+
+// portEdges returns, per protocol and sorted, every port where a piece of portPieces begins, so
+// that no rule the side can meet splits a piece: the first port, and the first port of and the
+// one after every range of sideRanges. A range of a protocol varco does not know, or of ports the
+// API server would reject, cuts nothing: no query port can fall there.
+func portEdges(
+	snap Snapshot, dir Direction, dst PodGroup, selecting []string, candidates []clusterCandidate,
+) map[corev1.Protocol][]int32 {
+	ranges := sideRanges(snap, dir, dst, selecting, candidates)
+	edges := make(map[corev1.Protocol][]int32, len(protocols()))
+	for _, protocol := range protocols() {
+		starts := map[int32]bool{minPort: true}
+		for _, r := range ranges {
+			if r.protocol != protocol || r.from > maxPort || r.to < minPort || r.from > r.to {
+				continue
+			}
+			starts[max(r.from, minPort)] = true
+			if r.to < maxPort {
+				starts[r.to+1] = true
+			}
+		}
+		edges[protocol] = slices.Sorted(maps.Keys(starts))
+	}
+
+	return edges
+}
+
+// sideRanges returns the port ranges the side can meet: those of the rules for dir of the
+// NetworkPolicies in selecting and of the ClusterNetworkPolicy candidates, and the destination's
+// container ports, which named ports resolve to. Rules the side never meets are left out, as every
+// piece costs a walk.
+func sideRanges(
+	snap Snapshot, dir Direction, dst PodGroup, selecting []string, candidates []clusterCandidate,
+) []portPiece {
+	var ranges []portPiece
+	for _, p := range dst.Ports {
+		ranges = append(ranges, portPiece{cmp.Or(p.Protocol, corev1.ProtocolTCP), p.ContainerPort, p.ContainerPort})
+	}
+	for i := range snap.Policies {
+		if slices.Contains(selecting, snap.policyRef(i, snap.Policies[i])) {
+			ranges = append(ranges, networkPolicyRanges(&snap.Policies[i], dir)...)
+		}
+	}
+	for _, c := range candidates {
+		for _, rule := range clusterRules(c.policy, dir) {
+			for _, e := range rule.protocols {
+				if protocol, from, to, ok := protocolRange(e); ok {
+					ranges = append(ranges, portPiece{protocol, from, to})
+				}
+			}
+		}
+	}
+
+	return ranges
+}
+
+// networkPolicyRanges returns the numbered port ranges of the rules of p for dir. API reference:
+// a port without protocol is TCP; a named port resolves to a container port of the destination.
+func networkPolicyRanges(p *networkingv1.NetworkPolicy, dir Direction) []portPiece {
+	var ranges []portPiece
+	for _, e := range networkPolicyPorts(p, dir) {
+		if e.Port == nil || e.Port.Type != intstr.Int {
+			continue
+		}
+		r := portPiece{corev1.ProtocolTCP, e.Port.IntVal, e.Port.IntVal}
+		if e.Protocol != nil && *e.Protocol != "" {
+			r.protocol = *e.Protocol
+		}
+		if e.EndPort != nil {
+			r.to = *e.EndPort
+		}
+		ranges = append(ranges, r)
+	}
+
+	return ranges
+}
+
+// networkPolicyPorts returns the port entries of the rules of p for dir.
+func networkPolicyPorts(p *networkingv1.NetworkPolicy, dir Direction) []networkingv1.NetworkPolicyPort {
+	var entries []networkingv1.NetworkPolicyPort
+	if dir == DirectionIngress {
+		for _, r := range p.Spec.Ingress {
+			entries = append(entries, r.Ports...)
+		}
+
+		return entries
+	}
+	for _, r := range p.Spec.Egress {
+		entries = append(entries, r.Ports...)
+	}
+
+	return entries
+}
+
+// layerRank orders the layers as they are walked; the empty layer of an undecided side comes
+// first.
+func layerRank(l Layer) int {
+	return slices.Index([]Layer{"", LayerAdmin, LayerNetworkPolicy, LayerBaseline, LayerDefault}, l)
+}
+
+// appendNew appends the rule references refs does not hold yet.
+func appendNew(refs []RuleRef, more ...RuleRef) []RuleRef {
+	for _, r := range more {
+		known := func(o RuleRef) bool { return compareRuleRefs(o, r) == 0 && o.Layer == r.Layer }
+		if !slices.ContainsFunc(refs, known) {
+			refs = append(refs, r)
+		}
+	}
+
+	return refs
 }
 
 // clusterCandidate is a ClusterNetworkPolicy that may apply to a side.
