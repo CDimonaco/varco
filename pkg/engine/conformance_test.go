@@ -172,6 +172,11 @@ func runProbes(s *suite.Suite, snap engine.Snapshot, name string, probes []probe
 		})
 		s.Require().NoError(err)
 		s.Require().Len(ports.Pairs, 1)
+		// A pair upstream reaches on some port is reachable; one it does not may still reach others.
+		s.NotEqual(engine.ResultUndetermined, ports.Pairs[0].Result, "%s without port", name)
+		if p.reachable {
+			s.Equal(engine.ResultReachable, ports.Pairs[0].Result, "%s without port", name)
+		}
 		s.Equal(p.reachable, ports.Pairs[0].Ports.Contains(p.port.Protocol, p.port.Number),
 			"%s without port: %s to %s on %d/%s", name, p.client, p.server, p.port.Number, p.port.Protocol)
 	}

@@ -683,6 +683,19 @@ func (s *TiersSuite) TestIncompleteEdges() {
 		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "newer", Field: "spec.newRules"}},
 			verdict.Pairs[0].Egress.Missing)
 	})
+	s.Run("an unsupported Baseline policy is not hidden by an Admin accept", func() {
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
+			ingressOf(cnp("open", npav1beta1.AdminTier, 10, "shop"), fromWeb("", accept)),
+			cnp("newer", npav1beta1.BaselineTier, 10, "elsewhere"),
+		}
+		snap.Unsupported = []engine.UnsupportedPolicy{{Name: "newer", Field: "spec.newRules"}}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal(engine.SideUnknown, verdict.Pairs[0].Ingress.State)
+	})
 	s.Run("an unsupported field inside ingress rules concerns the ingress side only", func() {
 		snap := twoNamespaces()
 		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{cnp("newer", npav1beta1.AdminTier, 10, "shop")}
