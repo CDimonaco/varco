@@ -90,11 +90,17 @@ func (s *Suite) SetupSuite() {
 func (s *Suite) installEnforcer() {
 	s.kubectl("-n", "kube-system", "set", "image", "daemonset/kindnet", "kindnet-cni="+kindnetWithoutPolicies)
 	s.kubectl("-n", "kube-system", "rollout", "status", "daemonset/kindnet", "--timeout=180s")
+	s.installClusterNetworkPolicyCRD()
+	s.kubectl("apply", "-f", "testdata/kube-network-policies.yaml")
+	s.kubectl("-n", "kube-system", "rollout", "status", "daemonset/kube-network-policies", "--timeout=180s")
+}
+
+// installClusterNetworkPolicyCRD installs the ClusterNetworkPolicy CRD and waits until the API
+// server serves it.
+func (s *Suite) installClusterNetworkPolicyCRD() {
 	s.kubectl("apply", "-f", "testdata/clusternetworkpolicies-crd.yaml")
 	s.kubectl("wait", "--for=condition=Established", "crd/clusternetworkpolicies.policy.networking.k8s.io",
 		"--timeout=60s")
-	s.kubectl("apply", "-f", "testdata/kube-network-policies.yaml")
-	s.kubectl("-n", "kube-system", "rollout", "status", "daemonset/kube-network-policies", "--timeout=180s")
 }
 
 // deleteCluster deletes the kind cluster at the end of the run, unless VARCO_E2E_KEEP=1.
