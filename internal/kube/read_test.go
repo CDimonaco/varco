@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -408,6 +409,7 @@ func (s *ReadSuite) TestClusterNetworkPolicies() {
 			snap.LegacyAdminPolicies,
 		)
 	})
+	s.Run("a NotFound list is settled by discovery", s.staleDiscoveryCache)
 	s.Run("a forbidden list of the earlier API is a gap", func() {
 		c := cluster()
 		c.Objects[anp] = map[string][]any{}
@@ -534,4 +536,129 @@ func (s *ReadSuite) TestClusterNetworkPolicies() {
 			{"get", anp, "-o", "json"}, {"get", banp, "-o", "json"},
 		}, cluster)
 	})
+}
+
+// staleDiscoveryCache covers the lists that answer NotFound because kubectl's discovery cache
+// still names a resource the API server no longer serves at that version. varco asks the API
+// server's discovery directly, which kubectl does not cache for a raw request.
+func (s *ReadSuite) staleDiscoveryCache() {
+	const group = "/apis/policy.networking.k8s.io"
+	cases := []struct {
+		name string
+		// served are the resources kubectl lists, the others answer NotFound; discovery maps a raw
+		// path to its body, a missing path answers NotFound.
+		served    []string
+		discovery map[string]string
+		wantGaps  []engine.Gap
+		wantErr   bool
+	}{
+		{name: "group removed: not installed"},
+		{
+			name: "moved to a version varco cannot read: gap",
+			discovery: map[string]string{
+				group:         groupVersions("v1"),
+				group + "/v1": apiResources("clusternetworkpolicies"),
+			},
+			wantGaps: []engine.Gap{{Kind: "ClusterNetworkPolicy"}},
+		},
+		{
+			name:   "other resources of the group still served: not installed",
+			served: []string{cnpV1beta1},
+			discovery: map[string]string{
+				group: groupVersions("v1beta1"), group + "/v1beta1": apiResources("clusternetworkpolicies"),
+			},
+		},
+		{
+			name:   "only the fallback version still served: read as v1alpha2",
+			served: []string{cnpV1alpha2},
+			discovery: map[string]string{
+				group: groupVersions("v1alpha2"), group + "/v1alpha2": apiResources("clusternetworkpolicies"),
+			},
+		},
+		{
+			name: "both readable versions stale, discovery lists v1alpha2: error",
+			discovery: map[string]string{
+				group:               groupVersions("v1alpha2"),
+				group + "/v1alpha2": apiResources("clusternetworkpolicies"),
+			},
+			wantErr: true,
+		},
+		{name: "group discovery fails: error", discovery: map[string]string{group: "not json"}, wantErr: true},
+		{
+			name:      "version discovery fails: error",
+			discovery: map[string]string{group: groupVersions("v1"), group + "/v1": "not json"},
+			wantErr:   true,
+		},
+		{
+			name: "discovery lists what the list did not find: error",
+			discovery: map[string]string{
+				group:              groupVersions("v1beta1"),
+				group + "/v1beta1": apiResources("clusternetworkpolicies"),
+			},
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			snap, err := kube.Read(s.T().Context(), staleCacheRunner(tc.served, tc.discovery), flags, engine.Context{},
+				targets()...)
+
+			if tc.wantErr {
+				s.Require().ErrorIs(err, kube.ErrKubectl)
+
+				return
+			}
+			s.Require().NoError(err)
+			s.Empty(snap.ClusterPolicies)
+			s.Equal(tc.wantGaps, snap.Gaps)
+		})
+	}
+}
+
+// staleCacheRunner runs kubectl on a cluster where the Network Policy API resources other than
+// served answer NotFound, as with a stale discovery cache, and a raw request answers discovery's
+// body for its path, or NotFound.
+func staleCacheRunner(served []string, discovery map[string]string) kube.Runner {
+	c := cluster()
+	for _, r := range served {
+		c.Objects[r] = map[string][]any{}
+	}
+	notFound := []byte("Error from server (NotFound): the server could not find the requested resource")
+
+	return func(ctx context.Context, args []string) ([]byte, []byte, error) {
+		if i := slices.Index(args, "--raw"); i >= 0 {
+			if body, ok := discovery[args[i+1]]; ok {
+				return []byte(body), nil, nil
+			}
+
+			return nil, notFound, errors.New("exit status 1")
+		}
+		for _, a := range args {
+			if strings.HasSuffix(a, "policy.networking.k8s.io") && !slices.Contains(served, a) {
+				return nil, notFound, errors.New("exit status 1")
+			}
+		}
+
+		return c.Run(ctx, args)
+	}
+}
+
+// groupVersions is the discovery document of the policy.networking.k8s.io group serving versions.
+func groupVersions(versions ...string) string {
+	var vs []string
+	for _, v := range versions {
+		vs = append(vs, fmt.Sprintf(`{"groupVersion": "policy.networking.k8s.io/%s", "version": %q}`, v, v))
+	}
+
+	return `{"kind": "APIGroup", "name": "policy.networking.k8s.io", "versions": [` + strings.Join(vs, ",") + `]}`
+}
+
+// apiResources is the discovery document of a group version serving the named resources.
+func apiResources(names ...string) string {
+	var rs []string
+	for _, n := range names {
+		rs = append(rs, fmt.Sprintf(`{"name": %q}`, n))
+	}
+
+	return `{"kind": "APIResourceList", "resources": [` + strings.Join(rs, ",") + `]}`
 }
