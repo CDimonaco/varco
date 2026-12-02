@@ -69,7 +69,7 @@ metadata: {name: debug, labels: {app: debug}}
 spec: {containers: [{name: debug}]}
 `
 
-// Research R5: multi-document YAML, every kind varco reads, objects without namespace in the
+// Manifests: multi-document YAML, every kind varco reads, objects without namespace in the
 // context namespace.
 func (s *ManifestSuite) TestEveryKindFromYAML() {
 	dir := s.write(map[string]string{"all.yaml": allKinds})
@@ -171,7 +171,7 @@ func (s *ManifestSuite) TestUnsupportedPolicies() {
 	}
 }
 
-// Research R5: anything varco does not evaluate is an input error that names the file, as are a
+// Manifests: anything varco does not evaluate is an input error that names the file, as are a
 // missing file and a document that is not YAML or JSON.
 func (s *ManifestSuite) TestInputErrors() {
 	dir := s.write(map[string]string{
@@ -202,7 +202,7 @@ func (s *ManifestSuite) TestInputErrors() {
 	}
 }
 
-// T043: every workload kind varco resolves is decoded with its own kind, selector and template,
+// Every workload kind varco resolves is decoded with its own kind, selector and template,
 // and takes the context namespace when it has none.
 func (s *ManifestSuite) TestWorkloadKinds() {
 	for apiKind, want := range map[string]engine.TargetKind{
