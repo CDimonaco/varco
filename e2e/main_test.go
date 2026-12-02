@@ -1,8 +1,8 @@
 //go:build e2e
 
-// Package e2e_test checks varco against a real cluster: a kind cluster whose NetworkPolicies are
-// enforced by kube-network-policies, the upstream reference implementation, so every verdict
-// can be compared with real traffic.
+// Package e2e_test checks varco against a real cluster: a kind cluster whose NetworkPolicies and
+// ClusterNetworkPolicies are enforced by kube-network-policies, the upstream reference
+// implementation, so every verdict can be compared with real traffic.
 //
 // Run it with `make e2e`. The suite creates the cluster and deletes it at the end; with
 // VARCO_E2E_KEEP=1 the cluster is kept, and reused by the next run, for debugging.
@@ -31,6 +31,10 @@ const (
 	// readerUser is how the API server names the service account varco runs as.
 	readerUser = "system:serviceaccount:varco-e2e-system:varco-reader"
 	auditLog   = "/var/log/kubernetes/kube-apiserver-audit.log"
+	// kindnetWithoutPolicies is the kindnet image upstream's CI runs to keep kindnet from
+	// enforcing policies next to kube-network-policies, pinned by digest.
+	kindnetWithoutPolicies = "docker.io/kindest/kindnetd:v20230809-80a64d96" +
+		"@sha256:4a58d1cd2b45bf2460762a51a4aa9c80861f460af35800c05baab0573f923052"
 )
 
 // Suite owns the kind cluster for every e2e test.
@@ -68,6 +72,7 @@ func (s *Suite) SetupSuite() {
 	s.T().Cleanup(s.deleteCluster)
 	s.admin, err = s.cluster.CreateWithConfig(ctx, "testdata/kind-config.yaml")
 	s.Require().NoError(err, "create kind cluster")
+	s.installEnforcer()
 
 	s.varco = filepath.Join(dir, "kubectl-varco")
 	s.run("go", "build", "-o", s.varco, "../cmd/kubectl-varco")
@@ -75,6 +80,21 @@ func (s *Suite) SetupSuite() {
 	s.kubectl("apply", "-f", "testdata/reader.yaml")
 	s.reader = filepath.Join(dir, "reader.kubeconfig")
 	s.writeReaderKubeconfig()
+}
+
+// installEnforcer hands policy enforcement to kube-network-policies in the ClusterNetworkPolicy
+// flavor, the way upstream's own CI does (.github/workflows/npa.yml in kube-network-policies
+// v1.1.3): kindnet, kind's network plugin, is rolled back to a release that does not enforce
+// policies, since the current one has no switch to turn its enforcement off, then the
+// ClusterNetworkPolicy CRD and the enforcer are installed.
+func (s *Suite) installEnforcer() {
+	s.kubectl("-n", "kube-system", "set", "image", "daemonset/kindnet", "kindnet-cni="+kindnetWithoutPolicies)
+	s.kubectl("-n", "kube-system", "rollout", "status", "daemonset/kindnet", "--timeout=180s")
+	s.kubectl("apply", "-f", "testdata/clusternetworkpolicies-crd.yaml")
+	s.kubectl("wait", "--for=condition=Established", "crd/clusternetworkpolicies.policy.networking.k8s.io",
+		"--timeout=60s")
+	s.kubectl("apply", "-f", "testdata/kube-network-policies.yaml")
+	s.kubectl("-n", "kube-system", "rollout", "status", "daemonset/kube-network-policies", "--timeout=180s")
 }
 
 // deleteCluster deletes the kind cluster at the end of the run, unless VARCO_E2E_KEEP=1.
@@ -289,12 +309,22 @@ func (s *Suite) TestReaderHasNoOtherPermission() {
 		{"create", "networkpolicies", "-A"}, {"delete", "pods", "-A"}, {"patch", "deployments", "-A"},
 		{"create", "pods/exec", "-A"}, {"get", "secrets", "-A"}, {"impersonate", "users"},
 		{"list", "pods", "-n", "kube-system"},
+		{"get", "clusternetworkpolicies.policy.networking.k8s.io"},
+		{"watch", "clusternetworkpolicies.policy.networking.k8s.io"},
+		{"create", "clusternetworkpolicies.policy.networking.k8s.io"},
+		{"delete", "adminnetworkpolicies.policy.networking.k8s.io"},
+		{"update", "baselineadminnetworkpolicies.policy.networking.k8s.io"},
+		{"list", "networkpolicies.policy.networking.k8s.io"},
 	} {
 		cmd := exec.CommandContext(s.T().Context(), "kubectl", slices.Concat(
 			[]string{"--kubeconfig", s.admin, "--as", readerUser, "auth", "can-i"}, args)...)
 		out, _ := cmd.Output()
 		s.Equal("no", strings.TrimSpace(string(out)), strings.Join(args, " "))
 	}
+	// The one cluster-wide grant: list on the cluster-scoped policies varco reads.
+	out, _ := exec.CommandContext(s.T().Context(), "kubectl", "--kubeconfig", s.admin, "--as", readerUser,
+		"auth", "can-i", "list", "clusternetworkpolicies.policy.networking.k8s.io").Output()
+	s.Equal("yes", strings.TrimSpace(string(out)), "list clusternetworkpolicies")
 }
 
 // TestSmoke asks two questions end to end: two pods are reachable without policies and not
