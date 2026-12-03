@@ -169,11 +169,17 @@ func adminEgress(
 	}
 }
 
-// tcpOnly is a ClusterNetworkPolicy protocol list of the TCP ports from to to.
+// tcpOnly is a ClusterNetworkPolicy protocol list of the TCP ports from to to. The API rejects a
+// range of one port, so that is a number.
 func tcpOnly(from, to int32) []npav1beta1.ClusterNetworkPolicyProtocol {
-	return []npav1beta1.ClusterNetworkPolicyProtocol{{TCP: &npav1beta1.ClusterNetworkPolicyProtocolTCP{
-		DestinationPort: &npav1beta1.Port{Range: &npav1beta1.PortRange{Start: from, End: to}},
-	}}}
+	port := &npav1beta1.Port{Number: from}
+	if from != to {
+		port = &npav1beta1.Port{Range: &npav1beta1.PortRange{Start: from, End: to}}
+	}
+
+	return []npav1beta1.ClusterNetworkPolicyProtocol{{
+		TCP: &npav1beta1.ClusterNetworkPolicyProtocolTCP{DestinationPort: port},
+	}}
 }
 
 func policy(name string, selector map[string]string) networkingv1.NetworkPolicy {
@@ -417,6 +423,26 @@ func goldenCases() []goldenCase {
 			p.Spec.Ingress[0].Protocols = tcpOnly(1, 1024)
 
 			return withCluster(shop(), p)
+		}, toBackendPorts, 0},
+		{"cnp-baseline-pass", func() *kubetest.Cluster {
+			p := adminIngress("hand-over", 10, "to-default", "Pass")
+			p.Spec.Tier = npav1beta1.BaselineTier
+
+			return withCluster(shop(), p)
+		}, frontToService, 0},
+		{"cnp-port-set-three-tiers", func() *kubetest.Cluster {
+			ssh := intstr.FromInt32(22)
+			allow := allowFrontendOn8080()
+			allow.Spec.Ingress[0].Ports = append(
+				allow.Spec.Ingress[0].Ports,
+				networkingv1.NetworkPolicyPort{Port: &ssh},
+			)
+			noSSH := adminIngress("no-ssh", 10, "", "Deny")
+			noSSH.Spec.Ingress[0].Protocols = tcpOnly(22, 22)
+			closed := adminIngress("closed", 10, "", "Deny")
+			closed.Spec.Tier = npav1beta1.BaselineTier
+
+			return withCluster(shop(allow), noSSH, closed)
 		}, toBackendPorts, 0},
 		{"cnp-legacy-baseline", func() *kubetest.Cluster {
 			c := shop(allowFrontendOn8080())
