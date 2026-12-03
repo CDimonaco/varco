@@ -1,0 +1,35 @@
+# The Baseline tier passes ingress from web into the backend on to the default, skipping the later
+# policy that would deny it.
+apiVersion: policy.networking.k8s.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: baseline-pass-web
+spec:
+  tier: Baseline
+  priority: 10
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+      podSelector: {matchLabels: {app: backend}}
+  ingress:
+    - name: pass-web
+      action: Pass
+      from:
+        - namespaces: {matchLabels: {kubernetes.io/metadata.name: web}}
+---
+apiVersion: policy.networking.k8s.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: baseline-deny-after-pass
+spec:
+  tier: Baseline
+  priority: 20
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+      podSelector: {matchLabels: {app: backend}}
+  ingress:
+    - name: deny-all
+      action: Deny
+      from:
+        - namespaces: {}
