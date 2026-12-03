@@ -1,0 +1,37 @@
+# The Admin tier denies 9050/TCP into the backend and the Baseline tier denies everything. With a
+# NetworkPolicy that allows 9000-9100, the rest of that range is left.
+apiVersion: policy.networking.k8s.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: admin-no-9050
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+      podSelector: {matchLabels: {app: backend}}
+  ingress:
+    - name: no-9050
+      action: Deny
+      from:
+        - namespaces: {}
+      protocols:
+        - tcp: {destinationPort: {number: 9050}}
+---
+apiVersion: policy.networking.k8s.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: baseline-closed
+spec:
+  tier: Baseline
+  priority: 10
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+      podSelector: {matchLabels: {app: backend}}
+  ingress:
+    - name: deny-all
+      action: Deny
+      from:
+        - namespaces: {}

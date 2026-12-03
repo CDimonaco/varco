@@ -1,0 +1,19 @@
+# The Baseline tier denies 7070/TCP into the backend and leaves the other ports to the default.
+apiVersion: policy.networking.k8s.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: baseline-no-7070
+spec:
+  tier: Baseline
+  priority: 10
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: shop}}
+      podSelector: {matchLabels: {app: backend}}
+  ingress:
+    - name: no-7070
+      action: Deny
+      from:
+        - namespaces: {}
+      protocols:
+        - tcp: {destinationPort: {number: 7070}}

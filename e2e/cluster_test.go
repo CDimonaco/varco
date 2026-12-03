@@ -6,18 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
 
-// clusterCase is an Admin tier question on the shop application: the manifests to apply, the
-// expected result and side states, and the rule the deciding side must name.
+// clusterCase is a question about the shop application with ClusterNetworkPolicies: the manifests
+// to apply, the expected result and side states, and the rule the deciding side must name.
 type clusterCase struct {
 	name, want, sides string
 	manifests         []string
 	args              []string
+	// namespaces are the ones the question may read.
+	namespaces []string
 	// direction is the side a ClusterNetworkPolicy took part in, layer the tier that decided
-	// it, list the key of the side that holds rule, and rule the reference varco must report.
+	// it, list the key of the side that holds rule, and rule the reference varco must report. An
+	// empty list means no rule decided.
 	direction, layer, list string
 	rule                   jsonRuleRef
 	// selecting is a NetworkPolicy that selects the deciding side. With layer Admin it was not
@@ -87,7 +91,7 @@ func (s *Suite) TestAdminTier() {
 			for _, m := range tc.manifests {
 				s.applyPolicy("testdata/" + m + ".yaml")
 			}
-			tc.args = toService
+			tc.args, tc.namespaces = toService, []string{"shop"}
 			s.checkClusterCase(tc)
 		})
 	}
@@ -114,7 +118,7 @@ spec:
 `, ip))
 		s.T().Cleanup(func() { s.kubectl("delete", "clusternetworkpolicy", "deny-backend-ip") })
 		s.checkClusterCase(clusterCase{
-			want: "NotReachable", sides: "Blocked/NotIsolated", args: toService,
+			want: "NotReachable", sides: "Blocked/NotIsolated", args: toService, namespaces: []string{"shop"},
 			direction: "egress", layer: "Admin", list: "denying",
 			rule: admin("deny-backend-ip", 0, "Deny", "deny-backend"),
 		})
@@ -124,10 +128,104 @@ spec:
 	s.Run("without the Network Policy API", s.withoutNetworkPolicyAPI)
 }
 
+// TestBaselineTier asks about pods a NetworkPolicy selects and pods none selects, with Baseline
+// tier policies, and compares each verdict with real connections. Per the Tier documentation of
+// apis/v1beta1/clusternetworkpolicy_types.go at v0.3.1, the Baseline tier decides only for pods no
+// NetworkPolicy selects; what it does not decide is allowed by default.
+func (s *Suite) TestBaselineTier() {
+	s.applyIn("shop", "testdata/shop.yaml")
+	s.applyIn("web", "testdata/web.yaml")
+	s.allowReader("shop")
+	s.allowReader("web")
+	s.kubectl("wait", "--for=condition=Available", "deployment", "--all", "-n", "shop", "--timeout=300s")
+	s.kubectl("wait", "--for=condition=Ready", "pod", "--all", "-n", "web", "--timeout=300s")
+
+	fromWeb := []string{"can-reach", "pod/client", "svc/backend", "-n", "web", "--to-namespace", "shop", "--port", "80"}
+	fromShop := []string{"can-reach", "deploy/frontend", "svc/backend", "-n", "shop", "--port", "80"}
+	both := []string{"shop", "web"}
+	cases := []clusterCase{
+		{
+			name: "baseline denies another namespace", want: "NotReachable", sides: "NotIsolated/Blocked",
+			manifests: []string{"cluster/baseline-deny-other-namespaces"}, args: fromWeb, namespaces: both,
+			direction: "ingress", layer: "Baseline", list: "denying",
+			rule: jsonRuleRef{
+				Layer: "Baseline", Policy: "baseline-own-namespace", Action: "Deny", RuleName: "deny-other-namespaces",
+			},
+		},
+		{
+			name:       "a NetworkPolicy decides before the baseline",
+			want:       "Reachable",
+			sides:      "NotIsolated/Allowed",
+			manifests:  []string{"cluster/baseline-deny-other-namespaces", "policies/backend-from-web"},
+			args:       fromWeb,
+			namespaces: both,
+			direction:  "ingress",
+			layer:      "NetworkPolicy",
+			list:       "allowing",
+			rule: jsonRuleRef{
+				Layer:  "NetworkPolicy",
+				Policy: "shop/backend-from-web",
+			},
+			selecting: "shop/backend-from-web",
+		},
+		{
+			name: "a baseline pass falls to the default", want: "Reachable", sides: "NotIsolated/NotIsolated",
+			manifests: []string{"cluster/baseline-pass-web"}, args: fromWeb, namespaces: both,
+			direction: "ingress", layer: "Default", list: "passed",
+			rule: jsonRuleRef{Layer: "Baseline", Policy: "baseline-pass-web", Action: "Pass", RuleName: "pass-web"},
+		},
+		{
+			name: "no rule matches", want: "Reachable", sides: "NotIsolated/NotIsolated",
+			manifests: []string{"cluster/baseline-deny-other-namespaces"}, args: fromShop, namespaces: []string{"shop"},
+			direction: "ingress", layer: "Default",
+		},
+	}
+	for _, tc := range cases {
+		s.Run(tc.name, func() {
+			for _, m := range tc.manifests {
+				s.applyPolicy("testdata/" + m + ".yaml")
+			}
+			s.checkClusterCase(tc)
+		})
+	}
+
+	// The policies name ports the backend does not declare: varco must split the ports where the
+	// policies do, not only at the container ports.
+	s.Run("ports decided by three tiers", func() {
+		s.applyPolicy("testdata/cluster/tiered-ports.yaml")
+		s.applyPolicy("testdata/policies/backend-allow-range.yaml")
+
+		pair := s.checkPortSet(portCase{
+			tcp: []portRange{{9000, 9049}, {9051, 9100}}, open: []int32{9090}, closed: []int32{9050, 8080},
+		})
+
+		s.Contains(pair.Ingress.Denying, jsonRuleRef{
+			Layer: "Admin", Policy: "admin-no-9050", Action: "Deny", RuleName: "no-9050",
+		})
+		s.Require().NotNil(pair.Ingress.Layer)
+		s.Equal("NetworkPolicy", *pair.Ingress.Layer)
+		s.Require().NotEmpty(pair.Ingress.Allowing)
+		for _, r := range pair.Ingress.Allowing {
+			s.Equal("shop/backend-allow-range", r.Policy, "the NetworkPolicy allowed the listed ports")
+		}
+	})
+	s.Run("ports the baseline leaves to the default", func() {
+		s.applyPolicy("testdata/cluster/baseline-no-7070.yaml")
+
+		pair := s.checkPortSet(portCase{
+			tcp: []portRange{{1, 7069}, {7071, 65535}}, all: true, open: []int32{8080}, closed: []int32{7070},
+		})
+
+		s.Contains(pair.Ingress.Denying, jsonRuleRef{
+			Layer: "Baseline", Policy: "baseline-no-7070", Action: "Deny", RuleName: "no-7070",
+		})
+	})
+}
+
 // checkClusterCase checks a verdict against traffic, then the tier and the rule on the side a
 // ClusterNetworkPolicy took part in.
 func (s *Suite) checkClusterCase(tc clusterCase) {
-	doc := s.checkAgainstTraffic(tc.want, []string{"shop"}, tc.args...)
+	doc := s.checkAgainstTraffic(tc.want, tc.namespaces, tc.args...)
 	s.Require().NotEmpty(doc.Verdict.Pairs)
 	for _, pair := range doc.Verdict.Pairs {
 		s.Equal(tc.sides, pair.Egress.State+"/"+pair.Ingress.State, "pair %s -> %s", pair.Source, pair.Destination)
@@ -137,8 +235,13 @@ func (s *Suite) checkClusterCase(tc clusterCase) {
 		}
 		s.Require().NotNil(side.Layer, "%s side without a layer", tc.direction)
 		s.Equal(tc.layer, *side.Layer)
+		s.NotEmpty(side.ClusterSelecting, "the ClusterNetworkPolicy is listed even when it was not consulted")
 		refs := map[string][]jsonRuleRef{"allowing": side.Allowing, "denying": side.Denying, "passed": side.Passed}
-		s.Contains(refs[tc.list], tc.rule, "%s side %s", tc.direction, tc.list)
+		if tc.list == "" {
+			s.Empty(slices.Concat(side.Allowing, side.Denying, side.Passed))
+		} else {
+			s.Contains(refs[tc.list], tc.rule, "%s side %s", tc.direction, tc.list)
+		}
 		if tc.selecting != "" {
 			s.Contains(side.Selecting, tc.selecting)
 		}
@@ -201,7 +304,13 @@ func (s *Suite) withoutNetworkPolicyAPI() {
 	s.ask(0, toService...)
 	crd := "crd/clusternetworkpolicies.policy.networking.k8s.io"
 	s.kubectl("delete", crd, "--wait")
-	s.T().Cleanup(s.installClusterNetworkPolicyCRD)
+	s.T().Cleanup(func() {
+		s.installClusterNetworkPolicyCRD()
+		// While the CRD is gone the enforcer retries its watch less and less often. A restart makes
+		// it read the policies at once, so the next test does not wait for the next retry.
+		s.kubectl("-n", "kube-system", "rollout", "restart", "daemonset/kube-network-policies")
+		s.kubectl("-n", "kube-system", "rollout", "status", "daemonset/kube-network-policies", "--timeout=180s")
+	})
 
 	toPort9090 := []string{"can-reach", "deploy/frontend", "deploy/backend", "-n", "shop", "--port", "9090"}
 	s.applyPolicy("testdata/policies/allow-frontend-8080.yaml")
