@@ -10,10 +10,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 )
 
-// ErrPolicyNotFound is returned by [ApplyOverlay] when [Overlay.Removed] names a policy that is
-// neither in the snapshot nor in the overlay, an input error.
+// ErrPolicyNotFound is returned by [ApplyOverlay] when [Overlay.Removed] or
+// [Overlay.RemovedCluster] names a policy that is neither in the snapshot nor in the overlay, an
+// input error.
 var ErrPolicyNotFound = errors.New("policy not found")
 
 // ApplyOverlay returns snap with o applied, for the "after" side of a what-if question. snap is
@@ -21,10 +23,12 @@ var ErrPolicyNotFound = errors.New("policy not found")
 //
 // Objects in o replace the snapshot objects with the same kind, namespace and name, and are added
 // otherwise; within o, a later object replaces an earlier one. Objects without a namespace take
-// the context namespace. An overlay workload resolves to one pod built from its template, with
+// the context namespace, and a policy without one when the context has none is an
+// [ErrInvalidQuery] error. An overlay workload resolves to one pod built from its template, with
 // origin [OriginAfterRollout] when the snapshot has it and [OriginNotDeployed] when it does not.
-// Policies named in [Overlay.Removed] are left out after the overlay policies are applied, and
-// naming one that does not exist is an [ErrPolicyNotFound] error.
+// ClusterNetworkPolicies are identified by name alone. Policies named in [Overlay.Removed] and
+// [Overlay.RemovedCluster] are left out after the overlay policies are applied, and naming one
+// that does not exist is an [ErrPolicyNotFound] error, unless its list could not be read.
 func ApplyOverlay(snap Snapshot, o Overlay) (Snapshot, error) {
 	out := snap
 	ns := snap.Context.Namespace
@@ -40,6 +44,12 @@ func ApplyOverlay(snap Snapshot, o Overlay) (Snapshot, error) {
 	out.Unsupported = slices.Clone(snap.Unsupported)
 	for _, p := range o.Policies {
 		p.Namespace = cmp.Or(p.Namespace, ns)
+		// An empty namespace marks cluster-scoped entries: a policy left in it would take away the
+		// entry of a ClusterNetworkPolicy of the same name.
+		if p.Namespace == "" {
+			return Snapshot{}, fmt.Errorf("%w: NetworkPolicy %s has no namespace and the context has none",
+				ErrInvalidQuery, p.Name)
+		}
 		out.Policies = slices.DeleteFunc(out.Policies, func(x networkingv1.NetworkPolicy) bool {
 			return x.Namespace == p.Namespace && x.Name == p.Name
 		})
@@ -47,11 +57,15 @@ func ApplyOverlay(snap Snapshot, o Overlay) (Snapshot, error) {
 		// The replaced policy's unsupported fields go with it; the overlay brings its own below.
 		out.Unsupported = dropUnsupported(out.Unsupported, p.Namespace, p.Name)
 	}
-	for _, u := range o.Unsupported {
-		u.Namespace = cmp.Or(u.Namespace, ns)
-		out.Unsupported = append(out.Unsupported, u)
+	out.ClusterPolicies = slices.Clone(snap.ClusterPolicies)
+	for _, p := range o.ClusterPolicies {
+		out.ClusterPolicies = slices.DeleteFunc(out.ClusterPolicies, func(x npav1beta1.ClusterNetworkPolicy) bool {
+			return x.Name == p.Name
+		})
+		out.ClusterPolicies = append(out.ClusterPolicies, p)
+		out.Unsupported = dropUnsupported(out.Unsupported, "", p.Name)
 	}
-
+	out.Unsupported = append(out.Unsupported, overlayUnsupported(o, ns)...)
 	out.Workloads = slices.Clone(snap.Workloads)
 	out.Pods = slices.Clone(snap.Pods)
 	for _, w := range o.Workloads {
@@ -88,7 +102,58 @@ func ApplyOverlay(snap Snapshot, o Overlay) (Snapshot, error) {
 		out.Services = append(out.Services, svc)
 	}
 
-	return removePolicies(out, snap, o.Removed)
+	out, err := removePolicies(out, snap, o.Removed)
+	if err != nil {
+		return Snapshot{}, err
+	}
+
+	return removeClusterPolicies(out, snap, o.RemovedCluster)
+}
+
+// overlayUnsupported returns the overlay's Unsupported entries, a NetworkPolicy's without
+// namespace in the context namespace ns.
+func overlayUnsupported(o Overlay, ns string) []UnsupportedPolicy {
+	var entries []UnsupportedPolicy
+	for _, u := range o.Unsupported {
+		// An empty namespace marks a ClusterNetworkPolicy's entry, and also a NetworkPolicy's
+		// without namespace. When both kinds have that name, the entry counts for both: a policy
+		// wrongly reported as unsupported gives an undetermined answer, never a wrong one.
+		cluster := u.Namespace == "" && slices.ContainsFunc(o.ClusterPolicies,
+			func(p npav1beta1.ClusterNetworkPolicy) bool { return p.Name == u.Name })
+		policy := u.Namespace != "" || !cluster || slices.ContainsFunc(o.Policies,
+			func(p networkingv1.NetworkPolicy) bool { return p.Namespace == "" && p.Name == u.Name })
+		if cluster {
+			entries = append(entries, u)
+		}
+		if policy {
+			u.Namespace = cmp.Or(u.Namespace, ns)
+			entries = append(entries, u)
+		}
+	}
+
+	return entries
+}
+
+// removeClusterPolicies leaves out the ClusterNetworkPolicies named in removed.
+func removeClusterPolicies(out, snap Snapshot, removed []string) (Snapshot, error) {
+	for i, name := range removed {
+		if name == "" || strings.Contains(name, "/") {
+			return Snapshot{}, fmt.Errorf("%w: removed ClusterNetworkPolicy %q is not a name", ErrInvalidQuery, name)
+		}
+		kept := slices.DeleteFunc(slices.Clone(out.ClusterPolicies), func(p npav1beta1.ClusterNetworkPolicy) bool {
+			return p.Name == name
+		})
+		// A repeat was removed already, and without the list there is no way to tell whether the
+		// policy exists; neither is an error.
+		unknown := slices.Contains(removed[:i], name) || snap.hasGap("", kindClusterNetworkPolicy)
+		if len(kept) == len(out.ClusterPolicies) && !unknown {
+			return Snapshot{}, fmt.Errorf("%w: ClusterNetworkPolicy %s", ErrPolicyNotFound, name)
+		}
+		out.ClusterPolicies = kept
+		out.Unsupported = dropUnsupported(out.Unsupported, "", name)
+	}
+
+	return out, nil
 }
 
 // removePolicies leaves out the policies named in removed, as "namespace/name".
