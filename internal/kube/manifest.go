@@ -18,12 +18,19 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	sigsjson "sigs.k8s.io/json"
+	npav1beta1 "sigs.k8s.io/network-policy-api/apis/v1beta1"
 
 	"github.com/CDimonaco/varco/pkg/engine"
 )
 
-// policyKind is the apiVersion and kind of the only policy kind this release evaluates.
-const policyKind = "networking.k8s.io/v1 NetworkPolicy"
+// policyKind is the apiVersion and kind of a NetworkPolicy, and clusterPolicyKind and
+// clusterPolicyKindAlpha those of a ClusterNetworkPolicy, served as v1beta1 and as v1alpha2 with
+// the same schema.
+const (
+	policyKind             = "networking.k8s.io/v1 NetworkPolicy"
+	clusterPolicyKind      = "policy.networking.k8s.io/v1beta1 ClusterNetworkPolicy"
+	clusterPolicyKindAlpha = "policy.networking.k8s.io/v1alpha2 ClusterNetworkPolicy"
+)
 
 // knownKind returns an empty typed object for the apiVersion and kind in key, or nil when varco
 // does not evaluate that kind.
@@ -33,6 +40,8 @@ func knownKind(key string) any {
 		return &corev1.Namespace{}
 	case policyKind:
 		return &networkingv1.NetworkPolicy{}
+	case clusterPolicyKind, clusterPolicyKindAlpha:
+		return &npav1beta1.ClusterNetworkPolicy{}
 	case "v1 Service":
 		return &corev1.Service{}
 	case "v1 Pod":
@@ -97,19 +106,20 @@ func ReadManifests(paths []string, namespace string) (engine.Overlay, error) {
 	o := m.overlay()
 	// kubectl apply fails on an input without objects too: an empty overlay would make "nothing
 	// changes" look like an answer.
-	if len(o.Namespaces)+len(o.Policies)+len(o.Services)+len(o.Workloads) == 0 {
+	if len(o.Namespaces)+len(o.Policies)+len(o.ClusterPolicies)+len(o.Services)+len(o.Workloads) == 0 {
 		return engine.Overlay{}, fmt.Errorf("%w: no objects found in %s", ErrManifest, strings.Join(paths, ", "))
 	}
 
 	return o, nil
 }
 
-// manifests collects the decoded objects. policyFields holds, for each policy, the first unknown
-// field of its strict decoding, or "".
+// manifests collects the decoded objects. policyFields and clusterFields hold, for each policy
+// and ClusterNetworkPolicy, the first unknown field of its strict decoding, or "".
 type manifests struct {
-	namespace    string
-	o            engine.Overlay
-	policyFields []string
+	namespace     string
+	o             engine.Overlay
+	policyFields  []string
+	clusterFields []string
 }
 
 func (m *manifests) readFile(path string) error {
@@ -179,6 +189,8 @@ func (m *manifests) add(raw json.RawMessage) error {
 		m.o.Namespaces = append(m.o.Namespaces, n)
 	case policyKind:
 		return m.addPolicy(raw)
+	case clusterPolicyKind, clusterPolicyKindAlpha:
+		return m.addClusterPolicy(raw)
 	case "v1 Service":
 		var svc corev1.Service
 		if err := json.Unmarshal(raw, &svc); err != nil {
@@ -225,7 +237,7 @@ func checkObject(key, kind, name string, raw json.RawMessage) error {
 	if name == "" {
 		return fmt.Errorf("%s has no metadata.name", kind)
 	}
-	if key == policyKind {
+	if key == policyKind || key == clusterPolicyKind || key == clusterPolicyKindAlpha {
 		return nil
 	}
 	strict, err := sigsjson.UnmarshalStrict(raw, obj)
@@ -264,6 +276,35 @@ func (m *manifests) addPolicy(raw json.RawMessage) error {
 	return nil
 }
 
+// addClusterPolicy decodes a ClusterNetworkPolicy strictly, as storeClusterPolicies does for the
+// cluster's: a field this release does not know in the spec keeps the policy but marks it
+// unsupported. A field it does not know anywhere else, such as a misspelled metadata, is an input
+// error as for the other kinds. The policy is cluster-scoped, so a namespace in the manifest is
+// ignored, as the API server does.
+func (m *manifests) addClusterPolicy(raw json.RawMessage) error {
+	var p npav1beta1.ClusterNetworkPolicy
+	strict, err := sigsjson.UnmarshalStrict(raw, &p)
+	if err != nil {
+		return err
+	}
+	p.Namespace = ""
+	// Every error counts: a typo outside the spec, or a key given twice, must not hide behind an
+	// unknown spec field that comes first.
+	for _, e := range strict {
+		if strings.HasPrefix(e.Error(), "duplicate field") || !strings.HasPrefix(unknownField(e), "spec.") {
+			return fmt.Errorf("ClusterNetworkPolicy %s: %w", p.Name, e)
+		}
+	}
+	field := ""
+	if len(strict) > 0 {
+		field = unknownField(strict[0])
+	}
+	m.o.ClusterPolicies = append(m.o.ClusterPolicies, p)
+	m.clusterFields = append(m.clusterFields, field)
+
+	return nil
+}
+
 // overlay returns the decoded objects. A policy given twice is replaced by the later one when the
 // overlay is applied, so only the last one's unknown field is reported.
 func (m *manifests) overlay() engine.Overlay {
@@ -276,6 +317,15 @@ func (m *manifests) overlay() engine.Overlay {
 			o.Unsupported = append(o.Unsupported, engine.UnsupportedPolicy{
 				Namespace: p.Namespace, Name: p.Name, Field: m.policyFields[i],
 			})
+		}
+	}
+	// A ClusterNetworkPolicy's entry has no namespace, which marks it as cluster-scoped.
+	for i, p := range o.ClusterPolicies {
+		replaced := slices.ContainsFunc(o.ClusterPolicies[i+1:], func(later npav1beta1.ClusterNetworkPolicy) bool {
+			return later.Name == p.Name
+		})
+		if m.clusterFields[i] != "" && !replaced {
+			o.Unsupported = append(o.Unsupported, engine.UnsupportedPolicy{Name: p.Name, Field: m.clusterFields[i]})
 		}
 	}
 
