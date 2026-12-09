@@ -444,6 +444,8 @@ func goldenCases() []goldenCase {
 
 			return withCluster(shop(allow), noSSH, closed)
 		}, toBackendPorts, 0},
+		{"cnp-overlay-added", func() *kubetest.Cluster { return withCluster(shop(allowFrontendOn8080())) },
+			append(slices.Clone(frontToService), "-f", "testdata/manifests/admin-deny.yaml"), 1},
 		{"cnp-legacy-baseline", func() *kubetest.Cluster {
 			c := shop(allowFrontendOn8080())
 			c.Objects["baselineadminnetworkpolicies.v1alpha1.policy.networking.k8s.io"] = map[string][]any{
