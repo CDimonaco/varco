@@ -88,6 +88,10 @@ func clusterSubjectSelects(snap Snapshot, p *npav1beta1.ClusterNetworkPolicy, g 
 	}
 	subject := &p.Spec.Subject
 	switch {
+	case subject.Namespaces != nil && subject.Pods != nil:
+		// The types allow exactly one field (MaxProperties=1). Only a manifest the API server would
+		// refuse holds both, and varco does not pick one.
+		return unknown, []Missing{refField(p.Name, "spec.subject")}
 	case subject.Namespaces != nil:
 		return matchNamespace(snap, subject.Namespaces, g.Namespace, p.Name, "spec.subject.namespaces")
 	case subject.Pods != nil:
@@ -135,6 +139,34 @@ type clusterRuleMatch struct {
 // matchClusterRule matches rule r of the ClusterNetworkPolicy called name against a connection
 // with other, on port of the destination group dst.
 func matchClusterRule(snap Snapshot, name string, r clusterRule, other, dst PodGroup, port Port) clusterRuleMatch {
+	m := matchClusterRuleAs(snap, name, r, other, dst, port)
+	// The types: the action is one of Accept, Deny and Pass. Another one comes from a manifest the
+	// API server would refuse, or a newer CRD, and what the rule does is unknown once it matches.
+	known := []npav1beta1.ClusterNetworkPolicyRuleAction{
+		npav1beta1.ClusterNetworkPolicyRuleActionAccept,
+		npav1beta1.ClusterNetworkPolicyRuleActionDeny,
+		npav1beta1.ClusterNetworkPolicyRuleActionPass,
+	}
+	if m.result == match && !slices.Contains(known, r.action) {
+		return clusterRuleMatch{
+			result: unknown, missing: []Missing{refField(name, r.path+".action")}, warnings: m.warnings,
+		}
+	}
+
+	return m
+}
+
+// matchClusterRuleAs matches r as matchClusterRule does, taking the action as written.
+func matchClusterRuleAs(snap Snapshot, name string, r clusterRule, other, dst PodGroup, port Port) clusterRuleMatch {
+	for j, peer := range r.peers {
+		// The types allow exactly one field per peer (MaxProperties=1); varco does not pick one
+		// of several.
+		if peer.fields() > 1 {
+			return clusterRuleMatch{
+				result: unknown, missing: []Missing{refField(name, fmt.Sprintf("%s.%s[%d]", r.path, r.peerPath, j))},
+			}
+		}
+	}
 	for j, peer := range r.peers {
 		if !peer.empty() {
 			continue
@@ -206,7 +238,21 @@ func matchClusterRule(snap Snapshot, name string, r clusterRule, other, dst PodG
 
 // empty reports whether the peer has no field this release knows.
 func (p clusterPeer) empty() bool {
-	return p.namespaces == nil && p.pods == nil && p.nodes == nil && len(p.networks) == 0 && len(p.domainNames) == 0
+	return p.fields() == 0
+}
+
+// fields counts the fields of the peer this release knows.
+func (p clusterPeer) fields() int {
+	n := 0
+	for _, set := range []bool{
+		p.namespaces != nil, p.pods != nil, p.nodes != nil, len(p.networks) > 0, len(p.domainNames) > 0,
+	} {
+		if set {
+			n++
+		}
+	}
+
+	return n
 }
 
 // matchClusterPeer matches one peer other than networks against other.

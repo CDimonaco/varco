@@ -354,6 +354,56 @@ func (s *TiersSuite) TestUndecidableRules() {
 		s.Equal("frontend to backend on 8080/TCP is undetermined: ClusterNetworkPolicy nodes uses "+
 			"spec.egress[0].to[0].nodes, which this release cannot evaluate", verdict.Summary)
 	})
+	// The API server refuses these, but a manifest given with -f, or a newer CRD, can hold them:
+	// varco must not pick one reading.
+	s.Run("an action this release does not know", func() {
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
+			ingressOf(cnp("typo", npav1beta1.AdminTier, 10, "shop"), fromWeb("", "Allow"), fromWeb("", deny)),
+		}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "typo", Field: "spec.ingress[0].action"}},
+			verdict.Pairs[0].Ingress.Missing)
+	})
+	s.Run("a rule that does not match leaves its action alone", func() {
+		other := fromWeb("", "Allow")
+		other.From[0].Namespaces = cnp("", "", 0, "elsewhere").Spec.Subject.Namespaces
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
+			ingressOf(cnp("typo", npav1beta1.AdminTier, 10, "shop"), other, fromWeb("", deny)),
+		}
+
+		s.Equal(engine.ResultNotReachable, s.evaluate(snap).Result)
+	})
+	s.Run("a subject with two fields", func() {
+		p := ingressOf(cnp("both", npav1beta1.AdminTier, 10, "shop"), fromWeb("", deny))
+		p.Spec.Subject.Pods = &npav1beta1.NamespacedPod{}
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{p}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "both", Field: "spec.subject"}},
+			verdict.Pairs[0].Ingress.Missing)
+	})
+	s.Run("a peer with two fields", func() {
+		r := fromWeb("", deny)
+		r.From[0].Pods = &npav1beta1.NamespacedPod{}
+		snap := twoNamespaces()
+		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
+			ingressOf(cnp("both", npav1beta1.AdminTier, 10, "shop"), r),
+		}
+
+		verdict := s.evaluate(snap)
+
+		s.Equal(engine.ResultUndetermined, verdict.Result)
+		s.Equal([]engine.Missing{{Kind: "ClusterNetworkPolicy", Name: "both", Field: "spec.ingress[0].from[0]"}},
+			verdict.Pairs[0].Ingress.Missing)
+	})
 	s.Run("an unsupported policy", func() {
 		snap := twoNamespaces()
 		snap.ClusterPolicies = []npav1beta1.ClusterNetworkPolicy{
