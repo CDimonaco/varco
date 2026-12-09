@@ -33,7 +33,9 @@ options`): `--kubeconfig`, `--context`, `--cluster`, `--user`, `-s/--server`, `-
 offered: a question about two endpoints has no meaning across all namespaces.
 
 Directories given to `-f` are read non-recursively, files ending in `.yaml`, `.yml` or `.json`,
-like `kubectl apply -f`.
+like `kubectl apply -f`. `-f` accepts ClusterNetworkPolicy manifests, `policy.networking.k8s.io`
+`v1beta1` and `v1alpha2`: one replaces the cluster's ClusterNetworkPolicy of the same name, or is
+added.
 
 ## Streams and exit codes
 

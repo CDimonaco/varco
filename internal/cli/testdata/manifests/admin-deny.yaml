@@ -1,0 +1,19 @@
+# An Admin tier ClusterNetworkPolicy that denies the frontend into the backend.
+apiVersion: policy.networking.k8s.io/v1beta1
+kind: ClusterNetworkPolicy
+metadata:
+  name: deny-shop
+spec:
+  tier: Admin
+  priority: 10
+  subject:
+    pods:
+      namespaceSelector: {}
+      podSelector: {matchLabels: {app: backend}}
+  ingress:
+    - name: block-frontend
+      action: Deny
+      from:
+        - pods:
+            namespaceSelector: {}
+            podSelector: {matchLabels: {app: frontend}}

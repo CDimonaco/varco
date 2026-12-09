@@ -35,6 +35,7 @@
 .after.pairs[].ingress.denying[].peer
 .after.pairs[].ingress.denying[].policy
 .after.pairs[].ingress.denying[].rule
+.after.pairs[].ingress.denying[].ruleName
 .after.pairs[].ingress.direction
 .after.pairs[].ingress.layer
 .after.pairs[].ingress.missing
