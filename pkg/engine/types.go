@@ -108,9 +108,15 @@ type Overlay struct {
 	Services   []corev1.Service
 	// Removed lists policies, as "namespace/name", left out of the evaluation.
 	Removed []string
+	// ClusterPolicies are ClusterNetworkPolicies to evaluate in place of the cluster's of the same
+	// name, or in addition to them.
+	ClusterPolicies []npav1beta1.ClusterNetworkPolicy
+	// RemovedCluster lists ClusterNetworkPolicies, by name, left out of the evaluation.
+	RemovedCluster []string
 	// Unsupported lists the overlay policies that carry a field this release does not evaluate,
-	// as [Snapshot.Unsupported] does for the cluster's. With duplicates in Policies it describes
-	// the one that wins, the last.
+	// as [Snapshot.Unsupported] does for the cluster's. With duplicates in Policies or
+	// ClusterPolicies it describes the one that wins, the last. An entry without namespace is a
+	// ClusterNetworkPolicy's when ClusterPolicies has one of that name.
 	Unsupported []UnsupportedPolicy
 }
 
