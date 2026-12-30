@@ -222,6 +222,91 @@ func (s *Suite) TestBaselineTier() {
 	})
 }
 
+// TestWhatIfClusterPolicies asks what-if questions about ClusterNetworkPolicies and checks them
+// twice: the cluster is not touched by the question, and once the change is really applied, the
+// after verdict is what real traffic does.
+func (s *Suite) TestWhatIfClusterPolicies() {
+	s.applyIn("shop", "testdata/shop.yaml")
+	s.allowReader("shop")
+	s.kubectl("wait", "--for=condition=Available", "deployment", "--all", "-n", "shop", "--timeout=300s")
+	toService := []string{"can-reach", "deploy/frontend", "svc/backend", "-n", "shop", "--port", "80"}
+
+	// An overlay replaces the cluster policy.
+	s.Run("overlay replaces a cluster policy", func() {
+		s.applyPolicy("testdata/cluster/admin-deny-shop.yaml")
+		// backend-deny-all denies everything, so the after verdict is Reachable only if the
+		// Accept rule is really evaluated, not if the cluster policy was just dropped.
+		s.applyPolicy("testdata/policies/backend-deny-all.yaml")
+		version := s.kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", "deny-shop-to-backend",
+			"-o", "jsonpath={.metadata.resourceVersion}")
+
+		doc := s.askOverlay(0, []string{"shop"},
+			append(toService, "-f", "testdata/overlays/accept-shop-to-backend.yaml")...)
+
+		s.Equal("NotReachable", doc.Before.Result)
+		s.Equal("Reachable", doc.After.Result)
+		s.Len(doc.Changed, 1)
+		// The question left the policy as it was, and the before verdict is today's traffic.
+		s.Equal(version, s.kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", "deny-shop-to-backend",
+			"-o", "jsonpath={.metadata.resourceVersion}"))
+		s.checkAgainstTraffic(doc.Before.Result, []string{"shop"}, toService...)
+
+		// Applied for real, the change gives the after verdict, and traffic agrees.
+		s.kubectl("apply", "-f", "testdata/overlays/accept-shop-to-backend.yaml")
+		s.checkAgainstTraffic(doc.After.Result, []string{"shop"}, toService...)
+	})
+
+	// An overlay policy that the cluster does not have is added.
+	s.Run("overlay adds a cluster policy", func() {
+		s.T().Cleanup(func() {
+			s.kubectl("delete", "--ignore-not-found", "-f", "testdata/cluster/admin-deny-shop.yaml")
+		})
+
+		doc := s.askOverlay(1, []string{"shop"}, append(toService, "-f", "testdata/cluster/admin-deny-shop.yaml")...)
+
+		s.Equal("Reachable", doc.Before.Result)
+		s.Equal("NotReachable", doc.After.Result)
+		s.Len(doc.Changed, 1)
+		// The after verdict names the cluster policy the overlay added.
+		s.Contains(doc.After.Summary, "deny-shop-to-backend")
+		// The question did not create the policy, and the before verdict is today's traffic.
+		s.Empty(s.kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", "-o", "name"),
+			"the question created a policy")
+		s.checkAgainstTraffic(doc.Before.Result, []string{"shop"}, toService...)
+
+		// Applied for real, the change gives the after verdict, and traffic agrees.
+		s.kubectl("apply", "-f", "testdata/cluster/admin-deny-shop.yaml")
+		s.checkAgainstTraffic(doc.After.Result, []string{"shop"}, toService...)
+	})
+
+	// --without-cluster-policy leaves a cluster policy out.
+	s.Run("without a cluster policy", func() {
+		// The policy is deleted for real below, so the cleanup must tolerate it being gone.
+		s.T().Cleanup(func() {
+			s.kubectl("delete", "--ignore-not-found", "-f", "testdata/cluster/admin-deny-shop.yaml")
+		})
+		s.kubectl("apply", "-f", "testdata/cluster/admin-deny-shop.yaml")
+		s.applyPolicy("testdata/policies/allow-frontend-8080.yaml")
+		version := s.kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", "deny-shop-to-backend",
+			"-o", "jsonpath={.metadata.resourceVersion}")
+
+		doc := s.askOverlay(0, []string{"shop"},
+			append(toService, "--without-cluster-policy", "deny-shop-to-backend")...)
+
+		s.Equal("NotReachable", doc.Before.Result)
+		s.Equal("Reachable", doc.After.Result)
+		s.Len(doc.Changed, 1)
+		// The question left the policy in place, and the before verdict is today's traffic.
+		s.Equal(version, s.kubectl("get", "clusternetworkpolicies.policy.networking.k8s.io", "deny-shop-to-backend",
+			"-o", "jsonpath={.metadata.resourceVersion}"))
+		s.checkAgainstTraffic(doc.Before.Result, []string{"shop"}, toService...)
+
+		// Deleted for real, the change gives the after verdict, and traffic agrees.
+		s.kubectl("delete", "-f", "testdata/cluster/admin-deny-shop.yaml")
+		s.checkAgainstTraffic(doc.After.Result, []string{"shop"}, toService...)
+	})
+}
+
 // checkClusterCase checks a verdict against traffic, then the tier and the rule on the side a
 // ClusterNetworkPolicy took part in.
 func (s *Suite) checkClusterCase(tc clusterCase) {

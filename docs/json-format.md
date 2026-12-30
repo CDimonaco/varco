@@ -10,7 +10,7 @@ There are two cases with no document. Help (`--help`) is always text. If writing
 
 Standard error carries one line, `error: <message>`, when the command fails, and nothing otherwise.
 
-The JSON Schema is `docs/verdict.schema.json`. With `-f` or `--without-policy` the document has `before`, `after` and `changed` in place of `verdict` (see Overlays).
+The JSON Schema is `docs/verdict.schema.json`. With `-f`, `--without-policy` or `--without-cluster-policy` the document has `before`, `after` and `changed` in place of `verdict` (see Overlays).
 
 ## Versioning
 
@@ -118,7 +118,7 @@ To find the destination pods a source cannot reach, take the pairs whose `result
 
 ### Overlays
 
-With `-f` or `--without-policy`, varco answers the question twice: on the cluster as it is (`before`) and on the cluster with the manifests applied and the policies removed (`after`). Both are verdicts in the shape above. `changed` lists, as `source` and `destination` group IDs, the pairs whose result or ports differ, and the pairs present in only one of the two verdicts; it is `[]` when nothing changed. The exit code follows `after`. The manifests are never sent to the cluster.
+With `-f`, `--without-policy` or `--without-cluster-policy`, varco answers the question twice: on the cluster as it is (`before`) and on the cluster with the manifests applied and the policies removed (`after`). Both are verdicts in the shape above. `changed` lists, as `source` and `destination` group IDs, the pairs whose result or ports differ, and the pairs present in only one of the two verdicts; it is `[]` when nothing changed. The exit code follows `after`. The manifests are never sent to the cluster.
 
 A workload given in `-f` is evaluated on one pod built from its template, with `origin` `AfterRollout` when it already exists and `NotDeployed` when it does not. When the source or destination exists only in `-f`, `before` evaluates that template, or that Service over the pods running today, against the policies in the cluster today. When the identity could not read the workload in the cluster, whether it already runs is unknown, and both verdicts are `Undetermined`.
 
@@ -139,9 +139,9 @@ A workload given in `-f` is evaluated on one pod built from its template, with `
 
 | Code | Cause |
 |------|-------|
-| `UsageError` | invalid arguments or flags (an unknown flag, an unknown `-o` value, a name that is not a valid Kubernetes name), a Service as source, two `ip/` endpoints, an invalid `--port`, a Service without the queried port, a Service destination without `--port`, a `--without-policy` value that is not `NAMESPACE/NAME` or names a namespace that is neither the source's nor the destination's |
+| `UsageError` | invalid arguments or flags (an unknown flag, an unknown `-o` value, a name that is not a valid Kubernetes name), a Service as source, two `ip/` endpoints, an invalid `--port`, a Service without the queried port, a Service destination without `--port`, a `--without-policy` value that is not `NAMESPACE/NAME` or names a namespace that is neither the source's nor the destination's, a `--without-cluster-policy` value that is not a valid Kubernetes name |
 | `TargetNotFound` | the source or destination does not exist (message ends with "not found") or its read was forbidden (message ends with "access is forbidden") |
 | `UnsupportedKind` | a target kind varco does not resolve, such as `configmap/` |
 | `InvalidManifest` | a `-f` file that cannot be read, a document that is not YAML or JSON, a kind varco does not evaluate, a field the API server would reject, an object without a name, or no objects at all |
-| `PolicyNotFound` | a `--without-policy` policy that is neither in its namespace in the cluster nor in the `-f` manifests |
+| `PolicyNotFound` | a `--without-policy` policy that is neither in its namespace in the cluster nor in the `-f` manifests, or a `--without-cluster-policy` ClusterNetworkPolicy that is neither in the cluster nor in the `-f` manifests |
 | `KubectlFailed` | kubectl could not run, or failed for a reason other than a forbidden read |

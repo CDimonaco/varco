@@ -126,12 +126,13 @@ func displayName(name string) string {
 
 // options are the can-reach flags.
 type options struct {
-	namespace     string
-	toNamespace   string
-	port          string
-	output        string
-	filenames     []string
-	withoutPolicy []string
+	namespace            string
+	toNamespace          string
+	port                 string
+	output               string
+	filenames            []string
+	withoutPolicy        []string
+	withoutClusterPolicy []string
 }
 
 // kubectlFlagNames are the kubectl global flags that choose the cluster and the identity, passed
@@ -170,6 +171,8 @@ func (o *options) bind(fs *pflag.FlagSet) {
 		"unapplied manifest file or directory to evaluate on top of the cluster, repeatable; never sent to it")
 	fs.StringArrayVar(&o.withoutPolicy, "without-policy", nil,
 		"NAMESPACE/NAME of a policy to leave out of the evaluation, repeatable")
+	fs.StringArrayVar(&o.withoutClusterPolicy, "without-cluster-policy", nil,
+		"NAME of a ClusterNetworkPolicy to leave out of the evaluation, repeatable")
 
 	names := connectionFlags()
 	for _, name := range names.values {
@@ -241,6 +244,9 @@ func runCanReach(
 	if err = checkRemoved(opts.withoutPolicy); err != nil {
 		return exitError, err
 	}
+	if err = checkRemovedCluster(opts.withoutClusterPolicy); err != nil {
+		return exitError, err
+	}
 
 	flags := kubectlFlags(fs)
 	kctx, err := kube.CurrentContext(ctx, run, flags)
@@ -269,6 +275,7 @@ func runCanReach(
 		}
 	}
 	overlay.Removed = opts.withoutPolicy
+	overlay.RemovedCluster = opts.withoutClusterPolicy
 
 	snap, err := kube.Read(ctx, run, flags, kctx, readTargets(src, dst, overlay)...)
 	if errors.Is(err, kube.ErrInvalidName) {
@@ -293,7 +300,7 @@ func answer(
 		result engine.Result
 		err    error
 	)
-	if len(opts.filenames) == 0 && len(opts.withoutPolicy) == 0 {
+	if len(opts.filenames) == 0 && len(opts.withoutPolicy) == 0 && len(opts.withoutClusterPolicy) == 0 {
 		verdict, evalErr := engine.Evaluate(snap, q)
 		if evalErr != nil {
 			return exitError, engineError(evalErr, snap, q.Source, q.Destination)

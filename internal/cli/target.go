@@ -15,8 +15,8 @@ import (
 // errorCode is one of the fixed codes of the JSON error document.
 type errorCode string
 
-// The error codes used by can-reach. InvalidManifest and PolicyNotFound come with -f and
-// --without-policy.
+// The error codes used by can-reach. InvalidManifest and PolicyNotFound come with -f,
+// --without-policy and --without-cluster-policy.
 const (
 	codeUsage           errorCode = "UsageError"
 	codeTargetNotFound  errorCode = "TargetNotFound"
@@ -107,6 +107,22 @@ func checkRemoved(refs []string) error {
 			return &cliError{
 				code:    codeUsage,
 				message: fmt.Sprintf("--without-policy %q: expected NAMESPACE/NAME with valid Kubernetes names", ref),
+			}
+		}
+	}
+
+	return nil
+}
+
+// checkRemovedCluster validates --without-cluster-policy values before any kubectl call: NAME,
+// a valid Kubernetes name. A ClusterNetworkPolicy is cluster-scoped, so the value carries no
+// namespace.
+func checkRemovedCluster(names []string) error {
+	for _, name := range names {
+		if len(validation.IsDNS1123Subdomain(name)) > 0 {
+			return &cliError{
+				code:    codeUsage,
+				message: fmt.Sprintf("--without-cluster-policy %q: expected NAME, a valid Kubernetes name", name),
 			}
 		}
 	}
