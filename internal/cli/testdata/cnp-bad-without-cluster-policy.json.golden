@@ -1,0 +1,11 @@
+exit: 2
+--- stdout
+{
+  "formatVersion": 1,
+  "error": {
+    "code": "UsageError",
+    "message": "--without-cluster-policy \"shop/deny-shop\": expected NAME, a valid Kubernetes name"
+  }
+}
+--- stderr
+error: --without-cluster-policy "shop/deny-shop": expected NAME, a valid Kubernetes name

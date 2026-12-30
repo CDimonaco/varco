@@ -181,7 +181,7 @@ Ranges stay ranges (`30000-30010/TCP`), and a pair with no restriction at all re
 
 ### What if
 
-`-f` adds unapplied manifests on top of what the cluster has, and `--without-policy NAMESPACE/NAME` leaves a policy out. Both can be repeated and combined. varco then answers twice, on the cluster as it is and with the changes, and lists the pairs whose result or ports changed. The exit code follows the second answer.
+`-f` adds unapplied manifests on top of what the cluster has, `--without-policy NAMESPACE/NAME` leaves a NetworkPolicy out, and `--without-cluster-policy NAME` leaves a ClusterNetworkPolicy out. All three can be repeated and combined. varco then answers twice, on the cluster as it is and with the changes, and lists the pairs whose result or ports changed. The exit code follows the second answer.
 
 ```console
 $ kubectl varco can-reach deploy/frontend svc/backend -n shop --port 80 --without-policy shop/backend-allow-9090-only
@@ -205,6 +205,7 @@ The manifests are decoded locally and never sent to the cluster. The rules:
 - A workload in the manifests is evaluated on one pod built from its new template. If it already runs in the cluster it is marked `(after rollout)` and replaces its running pods, also behind any Service that selects them. If it does not exist yet it is marked `(not deployed)`, and the "before" answer evaluates its template against today's policies.
 - A Namespace in the manifests brings its labels, including the automatic `kubernetes.io/metadata.name`.
 - `--without-policy` must name a policy in the source or destination namespace; a policy elsewhere cannot select either side.
+- `--without-cluster-policy NAME` takes a name alone. A ClusterNetworkPolicy is cluster-scoped and has no namespace, so the `NAMESPACE/NAME` of `--without-policy` cannot name one. A NAME that is in neither the cluster nor the manifests is an error. When varco cannot list the cluster's ClusterNetworkPolicies, it cannot tell whether the NAME exists, and the answer is undetermined instead.
 
 ### Contexts and identities
 
@@ -219,6 +220,7 @@ varco uses the current kubectl context. kubectl's connection and identity flags 
 | `--port` | none | `PORT[/PROTOCOL]`; without it, varco lists the reachable ports; required for a Service destination |
 | `-f, --filename` | none | manifest file or directory to evaluate on top of the cluster, repeatable |
 | `--without-policy` | none | `NAMESPACE/NAME` of a policy to leave out, repeatable |
+| `--without-cluster-policy` | none | `NAME` of a ClusterNetworkPolicy to leave out, repeatable |
 | `-o, --output` | `text` | `text` or `json` |
 | `-h, --help` | | usage |
 
@@ -231,7 +233,7 @@ varco uses the current kubectl context. kubectl's connection and identity flags 
 | 2 | the question could not be asked: bad arguments, a target that does not exist, a bad manifest, kubectl failing |
 | 3 | undetermined: something the answer depends on could not be read or evaluated |
 
-With `-f` or `--without-policy` the code follows the after answer. varco never prompts, never pages and never prints colors, so it behaves the same in a terminal, a pipe or CI.
+With `-f`, `--without-policy` or `--without-cluster-policy` the code follows the after answer. varco never prompts, never pages and never prints colors, so it behaves the same in a terminal, a pipe or CI.
 
 ## JSON output
 

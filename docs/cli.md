@@ -21,6 +21,7 @@ kubectl varco can-reach <source> <destination> [flags]
 | `--port` | none | `PORT[/PROTOCOL]`, protocol `TCP`, `UDP` or `SCTP`, default `TCP`; without it the answer is the set of reachable ports; required when the destination is a Service |
 | `-f, --filename` | none | manifest file or directory, repeatable |
 | `--without-policy` | none | `NAMESPACE/NAME`, repeatable |
+| `--without-cluster-policy` | none | `NAME` of a ClusterNetworkPolicy, repeatable |
 | `-o, --output` | `text` | `text` or `json` |
 | `-h, --help` | | usage, shown as `kubectl varco` when run as a plugin |
 
@@ -35,7 +36,10 @@ offered: a question about two endpoints has no meaning across all namespaces.
 Directories given to `-f` are read non-recursively, files ending in `.yaml`, `.yml` or `.json`,
 like `kubectl apply -f`. `-f` accepts ClusterNetworkPolicy manifests, `policy.networking.k8s.io`
 `v1beta1` and `v1alpha2`: one replaces the cluster's ClusterNetworkPolicy of the same name, or is
-added.
+added. `--without-cluster-policy NAME` leaves a ClusterNetworkPolicy out of the after evaluation.
+A ClusterNetworkPolicy is cluster-scoped and has no namespace, so the flag takes a name, not
+`NAMESPACE/NAME`. When varco cannot list the cluster's ClusterNetworkPolicies, it cannot tell
+whether the NAME exists, and the answer is undetermined instead.
 
 ## Streams and exit codes
 

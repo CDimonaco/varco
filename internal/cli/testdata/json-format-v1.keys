@@ -13,7 +13,10 @@
 .after.pairs[].egress
 .after.pairs[].egress.allowing
 .after.pairs[].egress.direction
+.after.pairs[].egress.layer
 .after.pairs[].egress.missing
+.after.pairs[].egress.missing[].kind
+.after.pairs[].egress.missing[].namespace
 .after.pairs[].egress.selecting
 .after.pairs[].egress.state
 .after.pairs[].egress.warnings
@@ -39,6 +42,8 @@
 .after.pairs[].ingress.direction
 .after.pairs[].ingress.layer
 .after.pairs[].ingress.missing
+.after.pairs[].ingress.missing[].kind
+.after.pairs[].ingress.missing[].namespace
 .after.pairs[].ingress.selecting
 .after.pairs[].ingress.state
 .after.pairs[].ingress.warnings
@@ -63,7 +68,10 @@
 .before.pairs[].egress
 .before.pairs[].egress.allowing
 .before.pairs[].egress.direction
+.before.pairs[].egress.layer
 .before.pairs[].egress.missing
+.before.pairs[].egress.missing[].kind
+.before.pairs[].egress.missing[].namespace
 .before.pairs[].egress.selecting
 .before.pairs[].egress.state
 .before.pairs[].egress.warnings
@@ -85,6 +93,7 @@
 .before.pairs[].ingress.denying[].peer
 .before.pairs[].ingress.denying[].policy
 .before.pairs[].ingress.denying[].rule
+.before.pairs[].ingress.denying[].ruleName
 .before.pairs[].ingress.direction
 .before.pairs[].ingress.layer
 .before.pairs[].ingress.missing

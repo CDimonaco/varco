@@ -98,9 +98,9 @@ type Workload struct {
 	Origin Origin
 }
 
-// Overlay is a set of unapplied changes evaluated on top of a [Snapshot], as given with -f and
-// --without-policy. Within each slice, a later object replaces an earlier one with the same
-// kind, namespace and name.
+// Overlay is a set of unapplied changes evaluated on top of a [Snapshot], as given with -f,
+// --without-policy and --without-cluster-policy. Within each slice, a later object replaces an
+// earlier one with the same kind, namespace and name.
 type Overlay struct {
 	Namespaces []corev1.Namespace
 	Policies   []networkingv1.NetworkPolicy

@@ -463,6 +463,26 @@ func goldenCases() []goldenCase {
 		{"cnp-what-if", func() *kubetest.Cluster {
 			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "", "Deny"))
 		}, append(slices.Clone(frontToService), "--without-policy", "shop/allow-frontend"), 1},
+		{"cnp-without-cluster-policy", func() *kubetest.Cluster {
+			return withCluster(shop(allowFrontendOn8080()), adminIngress("deny-shop", 10, "block-shop", "Deny"))
+		}, append(slices.Clone(frontToService), "--without-cluster-policy", "deny-shop"), 0},
+		{"cnp-without-cluster-policy-repeated", func() *kubetest.Cluster {
+			return withCluster(shop(denyIngress()),
+				adminIngress("deny-shop", 10, "block-shop", "Deny"),
+				adminIngress("deny-shop-too", 20, "", "Deny"))
+		}, append(slices.Clone(frontToService), "--without-cluster-policy", "deny-shop",
+			"--without-cluster-policy", "deny-shop-too", "--without-policy", "shop/default-deny"), 0},
+		{"cnp-without-cluster-policy-not-found", func() *kubetest.Cluster {
+			return withCluster(shop())
+		}, append(slices.Clone(frontToService), "--without-cluster-policy", "nope"), 2},
+		{"cnp-without-cluster-policy-forbidden", func() *kubetest.Cluster {
+			c := withCluster(shop(allowFrontendOn8080()))
+			c.Forbidden = []string{cnpResource + " "}
+
+			return c
+		}, append(slices.Clone(frontToService), "--without-cluster-policy", "deny-shop"), 3},
+		{"cnp-bad-without-cluster-policy", func() *kubetest.Cluster { return shop() },
+			append(slices.Clone(frontToService), "--without-cluster-policy", "shop/deny-shop"), 2},
 		{"cnp-fail-closed", func() *kubetest.Cluster {
 			p := adminIngress("newer-peer", 10, "", "Deny")
 			p.Spec.Ingress[0].From = []npav1beta1.ClusterNetworkPolicyIngressPeer{{}}
@@ -775,6 +795,8 @@ func (s *CommandSuite) TestNamesThatLookLikeFlagsNeverReachKubectl() {
 		{"can-reach", "deploy/frontend", "svc/backend", "--port", "80", "--to-namespace", "-A"},
 		{"can-reach", "deploy/frontend", "svc/backend", "--port", "80", "--without-policy", "-A/x"},
 		{"can-reach", "deploy/frontend", "svc/backend", "--port", "80", "-n", "shop", "--without-policy", "web/x"},
+		{"can-reach", "deploy/frontend", "svc/backend", "--port", "80", "--without-cluster-policy", "-A"},
+		{"can-reach", "deploy/frontend", "svc/backend", "--port", "80", "--without-cluster-policy", "shop/deny-shop"},
 		{"can-reach", "deploy/frontend", "svc/backend", "--port", "80", "-f", "testdata/manifests/configmap.yaml"},
 	} {
 		c := shop()
